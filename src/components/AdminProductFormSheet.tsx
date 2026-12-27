@@ -1,0 +1,898 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  ChevronDown,
+  ImagePlus,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  PriceMode,
+  Product,
+  ProductVariant,
+  StoreConfig,
+  VisualPreset,
+} from '../types';
+import { formatARS, getDiscountedPrice } from '../utils/format';
+import {
+  captureVideoFrameToDataUrl,
+  compressFileToDataUrl,
+} from '../utils/image';
+import { HelpHint } from './HelpHint';
+import { ProductVisual } from './ProductVisual';
+
+interface AdminProductFormSheetProps {
+  isOpen: boolean;
+  editingProduct: Product | null;
+  store: StoreConfig;
+  onClose: () => void;
+  onSave: (product: Product) => void;
+  onDelete?: (productId: string) => void;
+}
+
+const VISUAL_PRESETS: { value: VisualPreset; label: string }[] = [
+  { value: 'generic', label: 'Genérico limpio' },
+  { value: 'tee', label: 'Indumentaria · Remera' },
+  { value: 'pants', label: 'Indumentaria · Pantalón' },
+  { value: 'cap', label: 'Indumentaria · Gorra' },
+  { value: 'bucket', label: 'Pinturería · Balde' },
+  { value: 'roller', label: 'Pinturería · Rodillo' },
+  { value: 'diagnostic', label: 'Taller · Escáner' },
+  { value: 'wheel', label: 'Taller · Rueda' },
+  { value: 'engine', label: 'Taller · Motor' },
+];
+
+export function AdminProductFormSheet({
+  isOpen,
+  editingProduct,
+  store,
+  onClose,
+  onSave,
+  onDelete,
+}: AdminProductFormSheetProps) {
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [category, setCategory] = useState(store.categories[0] ?? 'General');
+  const [priceMode, setPriceMode] = useState<PriceMode>('fixed');
+  const [listPrice, setListPrice] = useState('15000');
+  const [unit, setUnit] = useState('x unidad');
+  const [badge, setBadge] = useState('');
+  const [inStock, setInStock] = useState(true);
+  const [imageUrl, setImageUrl] = useState('');
+  const [visualPreset, setVisualPreset] = useState<VisualPreset>('generic');
+  const [variants, setVariants] = useState<
+    { id: string; label: string; priceStr: string }[]
+  >([]);
+  const [error, setError] = useState<string | null>(null);
+
+  // Camera & gallery states
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>(
+    'environment'
+  );
+  const [processingPhoto, setProcessingPhoto] = useState(false);
+  const [showAdvancedImage, setShowAdvancedImage] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
+
+  const stopCameraStream = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraOpen(false);
+    setCameraStarting(false);
+  }, []);
+
+  const startCamera = useCallback(
+    async (mode: 'environment' | 'user') => {
+      setCameraError(null);
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia
+      ) {
+        setCameraError(
+          'Tu navegador no permite abrir la cámara en vivo desde aquí. Podés usar el selector del teléfono o elegir desde la galería.'
+        );
+        return;
+      }
+
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+
+      setCameraStarting(true);
+      setCameraOpen(true);
+
+      try {
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: mode },
+              width: { ideal: 1080 },
+              height: { ideal: 1080 },
+            },
+            audio: false,
+          });
+        } catch {
+          // Fallback without facingMode constraint on desktop webcams
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        }
+
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
+        setCameraStarting(false);
+      } catch (err) {
+        stopCameraStream();
+        const errName = err instanceof DOMException ? err.name : '';
+        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+          setCameraError(
+            'Permiso de cámara denegado. Habilitá el acceso a la cámara en el candado de la barra de direcciones o subí la foto desde tu galería.'
+          );
+        } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+          setCameraError(
+            'No detectamos ninguna cámara disponible en este dispositivo. Podés elegir una imagen desde tu galería.'
+          );
+        } else {
+          setCameraError(
+            'No pudimos iniciar la cámara. Verificá los permisos del navegador o elegí la foto desde tu galería.'
+          );
+        }
+      }
+    },
+    [stopCameraStream]
+  );
+
+  useEffect(() => {
+    if (!isOpen) {
+      stopCameraStream();
+      return;
+    }
+    setError(null);
+    setCameraError(null);
+    setShowAdvancedImage(false);
+    if (editingProduct) {
+      setTitle(editingProduct.title);
+      setDescription(editingProduct.description);
+      setCategory(editingProduct.category);
+      setPriceMode(editingProduct.priceMode);
+      setListPrice(String(editingProduct.listPrice || ''));
+      setUnit(editingProduct.unit ?? '');
+      setBadge(editingProduct.badge ?? '');
+      setInStock(editingProduct.inStock);
+      setImageUrl(editingProduct.imageUrl ?? '');
+      setVisualPreset(editingProduct.visualPreset ?? 'generic');
+      setVariants(
+        editingProduct.variants.map((v) => ({
+          id: v.id,
+          label: v.label,
+          priceStr: v.priceOverride ? String(v.priceOverride) : '',
+        }))
+      );
+    } else {
+      setTitle('');
+      setDescription('');
+      setCategory(store.categories[0] ?? 'General');
+      setPriceMode('fixed');
+      setListPrice('15000');
+      setUnit('x unidad');
+      setBadge('Nuevo');
+      setInStock(true);
+      setImageUrl('');
+      setVisualPreset('generic');
+      setVariants([]);
+    }
+  }, [isOpen, editingProduct, store.categories, stopCameraStream]);
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+      }
+    };
+  }, []);
+
+  if (!isOpen) return null;
+
+  const numericPrice = Math.max(0, parseInt(listPrice.replace(/\D/g, ''), 10) || 0);
+  const discountedPreview = getDiscountedPrice(
+    numericPrice,
+    store.transferDiscountPercent
+  );
+
+  const handleCapturePhoto = () => {
+    if (!videoRef.current) return;
+    try {
+      const dataUrl = captureVideoFrameToDataUrl(videoRef.current);
+      setImageUrl(dataUrl);
+      setCameraError(null);
+      stopCameraStream();
+    } catch {
+      setCameraError('No pudimos capturar la foto. Intentá nuevamente.');
+    }
+  };
+
+  const handleToggleFacing = () => {
+    const nextMode = facingMode === 'environment' ? 'user' : 'environment';
+    setFacingMode(nextMode);
+    void startCamera(nextMode);
+  };
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setCameraError(null);
+    setProcessingPhoto(true);
+    try {
+      const compressed = await compressFileToDataUrl(file);
+      setImageUrl(compressed);
+      stopCameraStream();
+    } catch {
+      setCameraError('No pudimos cargar esa imagen. Probá con otro archivo JPG o PNG.');
+    } finally {
+      setProcessingPhoto(false);
+    }
+  };
+
+  const handleAddVariant = () => {
+    setVariants((prev) => [
+      ...prev,
+      { id: `var-${Date.now()}-${prev.length}`, label: '', priceStr: '' },
+    ]);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) {
+      setError('Ingresá el nombre del producto.');
+      return;
+    }
+    if (priceMode !== 'consult' && numericPrice <= 0) {
+      setError('Ingresá un precio de lista válido mayor a $ 0.');
+      return;
+    }
+
+    const cleanedVariants: ProductVariant[] = variants
+      .filter((v) => v.label.trim().length > 0)
+      .map((v) => {
+        const parsedOverride = parseInt(v.priceStr.replace(/\D/g, ''), 10);
+        return {
+          id: v.id,
+          label: v.label.trim(),
+          priceOverride:
+            !Number.isNaN(parsedOverride) && parsedOverride > 0
+              ? parsedOverride
+              : undefined,
+        };
+      });
+
+    const saved: Product = {
+      id: editingProduct ? editingProduct.id : `prod-${Date.now()}`,
+      title: title.trim(),
+      description:
+        description.trim() ||
+        'Consultanos por WhatsApp para más detalles sobre este producto.',
+      category: category.trim() || 'General',
+      imageUrl: imageUrl.trim() || undefined,
+      visualPreset,
+      priceMode,
+      listPrice: priceMode === 'consult' ? 0 : numericPrice,
+      unit: unit.trim() || undefined,
+      inStock,
+      badge: badge.trim() || undefined,
+      variants: cleanedVariants,
+    };
+
+    stopCameraStream();
+    onSave(saved);
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px] animate-fade-in"
+      onClick={() => {
+        stopCameraStream();
+        onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label={editingProduct ? 'Editar producto' : 'Nuevo producto'}
+    >
+      <form
+        onSubmit={handleSubmit}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md bg-white rounded-t-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-sheet-up"
+      >
+        <div className="pt-2.5 pb-1 flex justify-center shrink-0">
+          <div className="w-10 h-1 rounded-full bg-[#D1D5DB]" />
+        </div>
+
+        <div className="px-4 py-3 border-b border-[#E5E7EB] flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-1">
+            <h3 className="text-base font-bold text-[#111827]">
+              {editingProduct ? 'Editar producto' : 'Nuevo producto'}
+            </h3>
+            <HelpHint
+              title={
+                editingProduct
+                  ? 'Editar o eliminar un producto'
+                  : 'Publicar un producto nuevo'
+              }
+              summary={
+                editingProduct
+                  ? 'Podés actualizar cualquier dato del producto y guardarlo en el acto, o eliminarlo definitivamente.'
+                  : 'Completá foto, nombre, categoría y precio para que el producto aparezca inmediatamente en tu vidriera.'
+              }
+              steps={
+                editingProduct
+                  ? [
+                      'Modificá foto, título, precio, variantes o stock según necesites.',
+                      'Tocá "Guardar cambios" para actualizarlo al instante.',
+                      'Si querés borrarlo definitivamente del catálogo, tocá el botón rojo del tacho abajo a la izquierda.',
+                    ]
+                  : [
+                      'Sacá una foto con la cámara o elegila desde tu galería.',
+                      'Escribí un nombre claro y elegí (o escribí una nueva) categoría.',
+                      'Definí el modo de precio y tocá "Crear producto" para publicarlo.',
+                    ]
+              }
+              tip="Si un artículo se agotó temporalmente, te conviene apagar el switch de En stock en vez de borrarlo."
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              stopCameraStream();
+              onClose();
+            }}
+            aria-label="Cerrar formulario"
+            className="w-9 h-9 rounded-xl border border-[#E5E7EB] flex items-center justify-center text-[#4B5563] hover:text-[#111827] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+          {/* Mobile-First Photo Uploader (Camera + Gallery) */}
+          <div className="rounded-2xl bg-[#F8F9FA] border border-[#E5E7EB] p-3.5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1">
+                <span className="text-xs font-semibold text-[#111827]">
+                  Foto del producto
+                </span>
+                <HelpHint
+                  title="Cómo cargar una foto del producto"
+                  summary="Podés sacar la foto directo con tu celular o subir una que ya tengas guardada en la galería."
+                  steps={[
+                    'Tocá "Cámara" para abrir el visor en vivo y sacar la foto en el momento (aceptá el permiso cuando te lo pida el navegador).',
+                    'Tocá "Galería" para elegir cualquier foto JPG, PNG o WebP de tu teléfono o computadora.',
+                    'Si el navegador bloquea la cámara, habilitala en el ícono del candado arriba o usá el botón alternativo de galería.',
+                  ]}
+                  tip="Fotografiá el producto centrado, con luz natural y sobre fondo neutro; la app lo comprime y encuadra automáticamente."
+                />
+              </div>
+              {imageUrl && !cameraOpen && (
+                <button
+                  type="button"
+                  onClick={() => setImageUrl('')}
+                  className="text-[11px] font-semibold text-[#6B7280] hover:text-[#DC2626] cursor-pointer"
+                >
+                  Quitar foto
+                </button>
+              )}
+            </div>
+
+            {cameraOpen ? (
+              <div className="space-y-2.5">
+                <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-[#111827]">
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    muted
+                    autoPlay
+                    className="w-full h-full object-cover"
+                  />
+                  {cameraStarting && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-[#111827]/80 text-white text-xs font-medium px-4 text-center">
+                      Solicitando permiso de cámara...
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleToggleFacing}
+                    aria-label="Cambiar cámara frontal o trasera"
+                    className="absolute top-2.5 right-2.5 w-10 h-10 rounded-full bg-black/55 text-white flex items-center justify-center backdrop-blur-xs cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={stopCameraStream}
+                    className="h-11 px-4 rounded-xl border border-[#D1D5DB] bg-white text-xs font-semibold text-[#374151] cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCapturePhoto}
+                    disabled={cameraStarting}
+                    className="flex-1 h-11 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    style={{
+                      backgroundColor: 'var(--brand-primary)',
+                      color: 'var(--brand-primary-fg)',
+                    }}
+                  >
+                    <Camera className="w-4 h-4" />
+                    Tomar foto
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3.5">
+                <div className="w-20 h-20 rounded-xl overflow-hidden border border-[#E5E7EB] shrink-0 bg-white">
+                  <ProductVisual
+                    imageUrl={imageUrl}
+                    visualPreset={visualPreset}
+                    alt={title || 'Vista previa del producto'}
+                    brandColor={store.primaryColor}
+                    className="w-full h-full"
+                  />
+                </div>
+
+                <div className="flex-1 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void startCamera(facingMode)}
+                      disabled={processingPhoto}
+                      className="h-11 px-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-transform active:scale-[0.98]"
+                      style={{
+                        backgroundColor: 'var(--brand-primary)',
+                        color: 'var(--brand-primary-fg)',
+                      }}
+                    >
+                      <Camera className="w-4 h-4 shrink-0" />
+                      <span>Cámara</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => galleryInputRef.current?.click()}
+                      disabled={processingPhoto}
+                      className="h-11 px-2.5 rounded-xl bg-white border border-[#D1D5DB] hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <ImagePlus className="w-4 h-4 shrink-0 text-[#4B5563]" />
+                      <span>Galería</span>
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-[#6B7280] leading-snug">
+                    {processingPhoto
+                      ? 'Optimizando imagen...'
+                      : 'Sacá una foto con el celular o elegila desde tu galería.'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Hidden Native File Inputs */}
+            <input
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleFileSelected}
+              className="hidden"
+            />
+            <input
+              ref={nativeCameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleFileSelected}
+              className="hidden"
+            />
+
+            {/* Camera Permission / Fallback Banner */}
+            {cameraError && (
+              <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] p-3 space-y-2">
+                <div className="flex items-start gap-2 text-[11.5px] text-[#92400E] leading-snug">
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#D97706]" />
+                  <span>{cameraError}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => nativeCameraInputRef.current?.click()}
+                    className="h-8 px-2.5 rounded-lg bg-white border border-[#FCD34D] text-[11px] font-semibold text-[#92400E] cursor-pointer"
+                  >
+                    Usar cámara del celular
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => galleryInputRef.current?.click()}
+                    className="h-8 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#374151] cursor-pointer"
+                  >
+                    Abrir galería
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Collapsible Advanced Fallback (Illustration / URL) */}
+            <div className="pt-1 border-t border-[#E5E7EB]/80">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedImage((prev) => !prev)}
+                className="w-full flex items-center justify-between text-[11px] font-medium text-[#6B7280] hover:text-[#111827] py-0.5 cursor-pointer"
+              >
+                <span>Ilustración de respaldo o enlace externo (opcional)</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    showAdvancedImage ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {showAdvancedImage && (
+                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#4B5563] mb-1">
+                      Ilustración sin foto
+                    </label>
+                    <select
+                      value={visualPreset}
+                      onChange={(e) =>
+                        setVisualPreset(e.target.value as VisualPreset)
+                      }
+                      className="w-full h-9 px-2 rounded-lg bg-white border border-[#D1D5DB] text-xs text-[#111827] focus:outline-none focus:border-[#111827]"
+                    >
+                      {VISUAL_PRESETS.map((p) => (
+                        <option key={p.value} value={p.value}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#4B5563] mb-1">
+                      URL directa
+                    </label>
+                    <input
+                      type="text"
+                      value={imageUrl.startsWith('data:') ? '' : imageUrl}
+                      onChange={(e) => setImageUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full h-9 px-2.5 rounded-lg bg-white border border-[#D1D5DB] text-xs text-[#111827] focus:outline-none focus:border-[#111827]"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Title */}
+          <div>
+            <label className="block text-xs font-semibold text-[#374151] mb-1">
+              Nombre del producto *
+            </label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="Ej. Buzo Algodón Friza Pesada"
+              className="w-full h-11 px-3.5 rounded-xl bg-white border border-[#D1D5DB] text-sm text-[#111827] focus:outline-none focus:border-[#111827]"
+            />
+          </div>
+
+          {/* Category + Unit */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#374151] mb-1">
+                Categoría
+              </label>
+              <input
+                type="text"
+                list="admin-categories-list"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                placeholder="Ej. Buzos"
+                className="w-full h-11 px-3 rounded-xl bg-white border border-[#D1D5DB] text-sm text-[#111827] focus:outline-none focus:border-[#111827]"
+              />
+              <datalist id="admin-categories-list">
+                {store.categories.map((cat) => (
+                  <option key={cat} value={cat} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#374151] mb-1">
+                Unidad de medida
+              </label>
+              <input
+                type="text"
+                value={unit}
+                onChange={(e) => setUnit(e.target.value)}
+                placeholder="Ej. x unidad, x lata"
+                className="w-full h-11 px-3 rounded-xl bg-white border border-[#D1D5DB] text-sm text-[#111827] focus:outline-none focus:border-[#111827]"
+              />
+            </div>
+          </div>
+
+          {/* Price Mode */}
+          <div>
+            <div className="flex items-center gap-1 mb-1.5">
+              <label className="block text-xs font-semibold text-[#374151]">
+                Modo de precio
+              </label>
+              <HelpHint
+                title="Modos de precio disponibles"
+                summary="Elegí cómo se muestra el precio en la vidriera según el tipo de producto o servicio que vendés."
+                steps={[
+                  'Fijo: muestra el importe exacto (con descuento por transferencia calculado automáticamente).',
+                  'Desde $...: agrega la palabra "Desde" antes del precio cuando varía según modelo, talle especial o vehículo.',
+                  'A consultar: oculta el precio y cambia el botón por "Consultar por WhatsApp" para presupuestar directo.',
+                ]}
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#F3F4F6]">
+              {(
+                [
+                  { id: 'fixed', label: 'Fijo' },
+                  { id: 'from', label: 'Desde $...' },
+                  { id: 'consult', label: 'A consultar' },
+                ] as { id: PriceMode; label: string }[]
+              ).map((option) => {
+                const active = priceMode === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => setPriceMode(option.id)}
+                    className={`h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-white text-[#111827] shadow-xs'
+                        : 'text-[#6B7280] hover:text-[#111827]'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Base List Price */}
+          {priceMode !== 'consult' && (
+            <div>
+              <label className="block text-xs font-semibold text-[#374151] mb-1">
+                Precio de lista ($ ARS) *
+              </label>
+              <div className="relative">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-[#6B7280]">
+                  $
+                </span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={listPrice}
+                  onChange={(e) => {
+                    setListPrice(e.target.value.replace(/[^\d]/g, ''));
+                    if (error) setError(null);
+                  }}
+                  placeholder="15000"
+                  className="w-full h-11 pl-8 pr-3.5 rounded-xl bg-white border border-[#D1D5DB] text-sm font-semibold tabular-nums text-[#111827] focus:outline-none focus:border-[#111827]"
+                />
+              </div>
+              {store.transferDiscountPercent > 0 && numericPrice > 0 && (
+                <p className="mt-1 text-[11.5px] text-[#15803D] font-medium tabular-nums">
+                  En vidriera se verá {formatARS(discountedPreview)} en Efectivo /
+                  Transf. (-{store.transferDiscountPercent}%)
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Description */}
+          <div>
+            <label className="block text-xs font-semibold text-[#374151] mb-1">
+              Descripción breve
+            </label>
+            <textarea
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Características principales, materiales o aclaraciones..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#D1D5DB] text-sm text-[#111827] focus:outline-none focus:border-[#111827] resize-none"
+            />
+          </div>
+
+          {/* Badge + Stock */}
+          <div className="grid grid-cols-2 gap-3 items-end">
+            <div>
+              <label className="block text-xs font-semibold text-[#374151] mb-1">
+                Destacado (opcional)
+              </label>
+              <input
+                type="text"
+                value={badge}
+                onChange={(e) => setBadge(e.target.value)}
+                placeholder="Ej. Nuevo"
+                className="w-full h-11 px-3 rounded-xl bg-white border border-[#D1D5DB] text-sm text-[#111827] focus:outline-none focus:border-[#111827]"
+              />
+            </div>
+
+            <div className="h-11 px-3 rounded-xl bg-[#F8F9FA] border border-[#E5E7EB] flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#374151]">En stock</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={inStock}
+                onClick={() => setInStock((prev) => !prev)}
+                className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer ${
+                  inStock ? 'bg-[#16A34A]' : 'bg-[#D1D5DB]'
+                }`}
+              >
+                <span
+                  className={`block w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
+                    inStock ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {/* Free Variants Builder */}
+          <div className="pt-2 border-t border-[#E5E7EB] space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="flex items-center gap-1">
+                  <h4 className="text-xs font-semibold text-[#111827]">
+                    Variantes libres
+                  </h4>
+                  <HelpHint
+                    title="Cómo usar variantes libres"
+                    summary="Permiten que el cliente elija talle, tamaño, color o presentación antes de agregar al pedido."
+                    steps={[
+                      'Tocá "+ Agregar" por cada opción que quieras ofrecer (ej. Talle S, M, L o 1 Litro, 4 Litros, 20 Litros).',
+                      'Si todas las opciones salen lo mismo, dejá el campo "$ propio" vacío y usará el precio de lista base.',
+                      'Si cada presentación tiene distinto valor, completá "$ propio" y el precio se actualizará en vivo al tocar cada chip.',
+                    ]}
+                    tip="Si el producto no tiene opciones para elegir, dejá esta lista vacía para habilitar el botón rápido + de un toque en la vidriera."
+                  />
+                </div>
+                <p className="text-[11px] text-[#6B7280]">
+                  Talles, tamaños, colores o presentaciones con precio opcional.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddVariant}
+                className="h-8 px-2.5 rounded-lg border border-[#D1D5DB] bg-white hover:bg-[#F8F9FA] text-xs font-semibold text-[#111827] inline-flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Agregar
+              </button>
+            </div>
+
+            {variants.length > 0 && (
+              <div className="space-y-2">
+                {variants.map((variant, idx) => (
+                  <div key={variant.id} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={variant.label}
+                      onChange={(e) =>
+                        setVariants((prev) =>
+                          prev.map((v, i) =>
+                            i === idx ? { ...v, label: e.target.value } : v
+                          )
+                        )
+                      }
+                      placeholder="Ej. Talle M o 4 Litros"
+                      className="flex-1 h-10 px-3 rounded-xl bg-white border border-[#D1D5DB] text-xs text-[#111827] focus:outline-none focus:border-[#111827]"
+                    />
+                    {priceMode !== 'consult' && (
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={variant.priceStr}
+                        onChange={(e) =>
+                          setVariants((prev) =>
+                            prev.map((v, i) =>
+                              i === idx
+                                ? {
+                                    ...v,
+                                    priceStr: e.target.value.replace(/[^\d]/g, ''),
+                                  }
+                                : v
+                            )
+                          )
+                        }
+                        placeholder="$ propio"
+                        className="w-24 h-10 px-2.5 rounded-xl bg-white border border-[#D1D5DB] text-xs tabular-nums text-[#111827] focus:outline-none focus:border-[#111827]"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVariants((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      aria-label="Eliminar variante"
+                      className="w-9 h-10 rounded-xl border border-[#E5E7EB] flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {error && (
+            <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-xs font-medium text-[#B91C1C]">
+              {error}
+            </div>
+          )}
+        </div>
+
+        {/* Form Footer */}
+        <div className="shrink-0 border-t border-[#E5E7EB] bg-white px-4 py-3.5 flex items-center gap-2.5">
+          {editingProduct && onDelete && (
+            <button
+              type="button"
+              onClick={() => {
+                stopCameraStream();
+                onDelete(editingProduct.id);
+                onClose();
+              }}
+              aria-label="Eliminar producto"
+              className="h-12 px-3.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] hover:bg-[#FEE2E2] flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={processingPhoto}
+            className="flex-1 h-12 px-4 rounded-xl text-sm font-semibold cursor-pointer disabled:opacity-60"
+            style={{
+              backgroundColor: 'var(--brand-primary)',
+              color: 'var(--brand-primary-fg)',
+            }}
+          >
+            {editingProduct ? 'Guardar cambios' : 'Crear producto'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

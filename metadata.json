@@ -1,0 +1,6 @@
+{
+  "name": "CatálogoWA — Catálogo Marca Blanca",
+  "description": "Catálogo web mobile-first marca blanca con pedido directo a WhatsApp, selector multi-rubro y panel de administración en vivo.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
