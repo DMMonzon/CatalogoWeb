@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, LifeBuoy, Mail, Send, X } from 'lucide-react';
-import { StoreConfig } from '../types';
+import { InboxTag, StoreConfig } from '../types';
 
 interface SupportModalProps {
   isOpen: boolean;
@@ -8,6 +8,12 @@ interface SupportModalProps {
   currentView: 'storefront' | 'admin';
   onClose: () => void;
   onNotify: (message: string) => void;
+  onSubmitToInbox?: (payload: {
+    tag: InboxTag;
+    subject: string;
+    text: string;
+    contact?: string;
+  }) => void;
 }
 
 const ISSUE_TYPES = [
@@ -25,6 +31,7 @@ export function SupportModal({
   currentView,
   onClose,
   onNotify,
+  onSubmitToInbox,
 }: SupportModalProps) {
   const [issueType, setIssueType] = useState(ISSUE_TYPES[0]);
   const [description, setDescription] = useState('');
@@ -87,7 +94,22 @@ export function SupportModal({
     }
     setError(null);
     setSubmitted(true);
-    onNotify('Reporte preparado para DM2 Labs');
+    const tag: InboxTag =
+      issueType === 'Sugerencia de mejora' ? 'Sugerencia' : 'Soporte';
+    const messageBody = contact.trim()
+      ? `${description.trim()}\n\nContacto: ${contact.trim()} (desde ${
+          currentView === 'admin' ? '/admin' : 'Vidriera'
+        })`
+      : `${description.trim()} (enviado desde ${
+          currentView === 'admin' ? '/admin' : 'Vidriera'
+        })`;
+    onSubmitToInbox?.({
+      tag,
+      subject: issueType,
+      text: messageBody,
+      contact: contact.trim() || undefined,
+    });
+    onNotify('Mensaje enviado al panel de soporte DM2 Labs');
   };
 
   return (
@@ -99,7 +121,7 @@ export function SupportModal({
       aria-label="Asistencia técnica DM2 Labs"
     >
       <div
-        className="w-full max-w-sm bg-white rounded-3xl border border-[#E5E7EB] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+        className="w-full max-w-sm bg-white text-[#111827] rounded-3xl border border-[#E5E7EB] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-3.5 border-b border-[#E5E7EB] flex items-center justify-between gap-3">

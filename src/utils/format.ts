@@ -29,17 +29,37 @@ export function getCardDisplayPrice(product: Product): {
   listPrice: number;
   hasPriceRange: boolean;
 } {
-  const variantPrices = product.variants
-    .map((v) => v.priceOverride)
-    .filter((p): p is number => typeof p === 'number' && p > 0);
+  if (product.variants.length > 0) {
+    const resolvedPrices = product.variants
+      .map((v) => getVariantListPrice(product, v))
+      .filter((p) => typeof p === 'number' && p > 0);
 
-  if (variantPrices.length > 0) {
-    const min = Math.min(...variantPrices);
-    const max = Math.max(...variantPrices);
-    return { listPrice: min, hasPriceRange: max > min };
+    if (resolvedPrices.length > 0) {
+      const min = Math.min(...resolvedPrices);
+      const max = Math.max(...resolvedPrices);
+      return { listPrice: min, hasPriceRange: max > min };
+    }
   }
 
   return { listPrice: product.listPrice, hasPriceRange: false };
+}
+
+/**
+ * Formats variant detail cleanly as "Presentación: 4 Litros", avoiding duplicate prefix
+ * if the option label already starts with the group name (e.g. "Talle M").
+ */
+export function formatVariantDisplay(
+  groupName?: string,
+  label?: string
+): string {
+  const cleanLabel = label?.trim() ?? '';
+  if (!cleanLabel) return '';
+  const cleanGroup = groupName?.trim() ?? '';
+  if (!cleanGroup) return cleanLabel;
+  if (cleanLabel.toLowerCase().startsWith(cleanGroup.toLowerCase())) {
+    return cleanLabel;
+  }
+  return `${cleanGroup}: ${cleanLabel}`;
 }
 
 export function formatPhoneDisplay(phone: string): string {

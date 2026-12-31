@@ -31,6 +31,7 @@ interface AdminProductFormSheetProps {
   onClose: () => void;
   onSave: (product: Product) => void;
   onDelete?: (productId: string) => void;
+  onCreateCategory?: (name: string) => void;
 }
 
 const VISUAL_PRESETS: { value: VisualPreset; label: string }[] = [
@@ -45,6 +46,14 @@ const VISUAL_PRESETS: { value: VisualPreset; label: string }[] = [
   { value: 'engine', label: 'Taller · Motor' },
 ];
 
+const VARIANT_GROUP_SUGGESTIONS = [
+  'Talle',
+  'Presentación',
+  'Envase',
+  'Color',
+  'Vehículo',
+];
+
 export function AdminProductFormSheet({
   isOpen,
   editingProduct,
@@ -52,17 +61,23 @@ export function AdminProductFormSheet({
   onClose,
   onSave,
   onDelete,
+  onCreateCategory,
 }: AdminProductFormSheetProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState(store.categories[0] ?? 'General');
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategoryDraft, setNewCategoryDraft] = useState('');
   const [priceMode, setPriceMode] = useState<PriceMode>('fixed');
   const [listPrice, setListPrice] = useState('15000');
   const [unit, setUnit] = useState('x unidad');
   const [badge, setBadge] = useState('');
   const [inStock, setInStock] = useState(true);
   const [imageUrl, setImageUrl] = useState('');
+  const [images, setImages] = useState<string[]>([]);
   const [visualPreset, setVisualPreset] = useState<VisualPreset>('generic');
+  const [hasVariants, setHasVariants] = useState(false);
+  const [variantGroupName, setVariantGroupName] = useState('');
   const [variants, setVariants] = useState<
     { id: string; label: string; priceStr: string }[]
   >([]);
@@ -82,6 +97,8 @@ export function AdminProductFormSheet({
   const streamRef = useRef<MediaStream | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const defaultCategoryRef = useRef(store.categories[0] ?? 'General');
+  defaultCategoryRef.current = store.categories[0] ?? 'General';
 
   const stopCameraStream = useCallback(() => {
     if (streamRef.current) {
@@ -171,6 +188,8 @@ export function AdminProductFormSheet({
     setError(null);
     setCameraError(null);
     setShowAdvancedImage(false);
+    setAddingCategory(false);
+    setNewCategoryDraft('');
     if (editingProduct) {
       setTitle(editingProduct.title);
       setDescription(editingProduct.description);
@@ -180,8 +199,19 @@ export function AdminProductFormSheet({
       setUnit(editingProduct.unit ?? '');
       setBadge(editingProduct.badge ?? '');
       setInStock(editingProduct.inStock);
-      setImageUrl(editingProduct.imageUrl ?? '');
+      const existingImgs = Array.from(
+        new Set(
+          [
+            ...(editingProduct.images ?? []),
+            ...(editingProduct.imageUrl ? [editingProduct.imageUrl] : []),
+          ].filter(Boolean)
+        )
+      ).slice(0, 3);
+      setImages(existingImgs);
+      setImageUrl(existingImgs[0] ?? '');
       setVisualPreset(editingProduct.visualPreset ?? 'generic');
+      setHasVariants(editingProduct.variants.length > 0);
+      setVariantGroupName(editingProduct.variantGroupName ?? '');
       setVariants(
         editingProduct.variants.map((v) => ({
           id: v.id,
@@ -192,17 +222,20 @@ export function AdminProductFormSheet({
     } else {
       setTitle('');
       setDescription('');
-      setCategory(store.categories[0] ?? 'General');
+      setCategory(defaultCategoryRef.current);
       setPriceMode('fixed');
       setListPrice('15000');
       setUnit('x unidad');
       setBadge('Nuevo');
       setInStock(true);
+      setImages([]);
       setImageUrl('');
       setVisualPreset('generic');
+      setHasVariants(false);
+      setVariantGroupName('');
       setVariants([]);
     }
-  }, [isOpen, editingProduct, store.categories, stopCameraStream]);
+  }, [isOpen, editingProduct, stopCameraStream]);
 
   useEffect(() => {
     return () => {
@@ -220,11 +253,27 @@ export function AdminProductFormSheet({
     store.transferDiscountPercent
   );
 
+  const appendPhoto = (dataUrl: string) => {
+    setImages((prev) => {
+      const next = prev.length >= 3 ? [...prev.slice(0, 2), dataUrl] : [...prev, dataUrl];
+      setImageUrl(next[0] ?? '');
+      return next;
+    });
+  };
+
+  const removePhotoAt = (index: number) => {
+    setImages((prev) => {
+      const next = prev.filter((_, idx) => idx !== index);
+      setImageUrl(next[0] ?? '');
+      return next;
+    });
+  };
+
   const handleCapturePhoto = () => {
     if (!videoRef.current) return;
     try {
       const dataUrl = captureVideoFrameToDataUrl(videoRef.current);
-      setImageUrl(dataUrl);
+      appendPhoto(dataUrl);
       setCameraError(null);
       stopCameraStream();
     } catch {
@@ -246,13 +295,54 @@ export function AdminProductFormSheet({
     setProcessingPhoto(true);
     try {
       const compressed = await compressFileToDataUrl(file);
-      setImageUrl(compressed);
+      appendPhoto(compressed);
       stopCameraStream();
     } catch {
       setCameraError('No pudimos cargar esa imagen. Probá con otro archivo JPG o PNG.');
     } finally {
       setProcessingPhoto(false);
     }
+  };
+
+  const availableCategories = Array.from(
+    new Set(
+      [
+        ...store.categories,
+        ...store.products.map((p) => p.category),
+        category,
+      ].filter(Boolean)
+    )
+  );
+
+  const handleConfirmInlineCategory = () => {
+    const clean = newCategoryDraft.trim();
+    if (!clean) {
+      setAddingCategory(false);
+      return;
+    }
+    const existingMatch = availableCategories.find(
+      (c) => c.toLowerCase() === clean.toLowerCase()
+    );
+    const chosen = existingMatch ?? clean;
+    if (!existingMatch) {
+      onCreateCategory?.(chosen);
+    }
+    setCategory(chosen);
+    setNewCategoryDraft('');
+    setAddingCategory(false);
+  };
+
+  const handleToggleVariants = () => {
+    setHasVariants((prev) => {
+      const next = !prev;
+      if (next && variants.length === 0) {
+        setVariants([
+          { id: `var-${Date.now()}-0`, label: '', priceStr: '' },
+        ]);
+      }
+      if (error) setError(null);
+      return next;
+    });
   };
 
   const handleAddVariant = () => {
@@ -273,19 +363,45 @@ export function AdminProductFormSheet({
       return;
     }
 
-    const cleanedVariants: ProductVariant[] = variants
-      .filter((v) => v.label.trim().length > 0)
-      .map((v) => {
-        const parsedOverride = parseInt(v.priceStr.replace(/\D/g, ''), 10);
-        return {
-          id: v.id,
-          label: v.label.trim(),
-          priceOverride:
-            !Number.isNaN(parsedOverride) && parsedOverride > 0
-              ? parsedOverride
-              : undefined,
-        };
-      });
+    // If the user typed a new category inline and pressed Save directly, honor it automatically
+    let resolvedCategory = category.trim() || 'General';
+    if (addingCategory && newCategoryDraft.trim()) {
+      const inlineCat = newCategoryDraft.trim();
+      const existingMatch = availableCategories.find(
+        (c) => c.toLowerCase() === inlineCat.toLowerCase()
+      );
+      resolvedCategory = existingMatch ?? inlineCat;
+      if (!existingMatch) {
+        onCreateCategory?.(resolvedCategory);
+      }
+    }
+
+    const cleanedVariants: ProductVariant[] = hasVariants
+      ? variants
+          .filter((v) => v.label.trim().length > 0)
+          .map((v) => {
+            const parsedOverride = parseInt(v.priceStr.replace(/\D/g, ''), 10);
+            return {
+              id: v.id,
+              label: v.label.trim(),
+              priceOverride:
+                !Number.isNaN(parsedOverride) && parsedOverride > 0
+                  ? parsedOverride
+                  : undefined,
+            };
+          })
+      : [];
+
+    if (hasVariants && cleanedVariants.length === 0) {
+      setError(
+        'Agregá al menos una opción de variante o desactivá el interruptor de variantes.'
+      );
+      return;
+    }
+
+    const normalizedImages = images.filter((u) => u.trim().length > 0);
+    const primaryImage =
+      normalizedImages[0] ?? (imageUrl.trim() || undefined);
 
     const saved: Product = {
       id: editingProduct ? editingProduct.id : `prod-${Date.now()}`,
@@ -293,14 +409,19 @@ export function AdminProductFormSheet({
       description:
         description.trim() ||
         'Consultanos por WhatsApp para más detalles sobre este producto.',
-      category: category.trim() || 'General',
-      imageUrl: imageUrl.trim() || undefined,
+      category: resolvedCategory,
+      imageUrl: primaryImage,
+      images: normalizedImages.length > 0 ? normalizedImages : undefined,
       visualPreset,
       priceMode,
       listPrice: priceMode === 'consult' ? 0 : numericPrice,
       unit: unit.trim() || undefined,
       inStock,
       badge: badge.trim() || undefined,
+      variantGroupName:
+        cleanedVariants.length > 0 && variantGroupName.trim()
+          ? variantGroupName.trim()
+          : undefined,
       variants: cleanedVariants,
     };
 
@@ -323,7 +444,7 @@ export function AdminProductFormSheet({
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-white rounded-t-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-sheet-up"
+        className="w-full max-w-md bg-white text-[#111827] rounded-t-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-sheet-up"
       >
         <div className="pt-2.5 pb-1 flex justify-center shrink-0">
           <div className="w-10 h-1 rounded-full bg-[#D1D5DB]" />
@@ -393,14 +514,10 @@ export function AdminProductFormSheet({
                   tip="Fotografiá el producto centrado, con luz natural y sobre fondo neutro; la app lo comprime y encuadra automáticamente."
                 />
               </div>
-              {imageUrl && !cameraOpen && (
-                <button
-                  type="button"
-                  onClick={() => setImageUrl('')}
-                  className="text-[11px] font-semibold text-[#6B7280] hover:text-[#DC2626] cursor-pointer"
-                >
-                  Quitar foto
-                </button>
+              {images.length > 0 && !cameraOpen && (
+                <span className="text-[11px] font-semibold text-[#6B7280] tabular-nums">
+                  {images.length}/3 fotos (Quick-Swipe)
+                </span>
               )}
             </div>
 
@@ -453,50 +570,82 @@ export function AdminProductFormSheet({
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-3.5">
-                <div className="w-20 h-20 rounded-xl overflow-hidden border border-[#E5E7EB] shrink-0 bg-white">
-                  <ProductVisual
-                    imageUrl={imageUrl}
-                    visualPreset={visualPreset}
-                    alt={title || 'Vista previa del producto'}
-                    brandColor={store.primaryColor}
-                    className="w-full h-full"
-                  />
-                </div>
-
-                <div className="flex-1 space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void startCamera(facingMode)}
-                      disabled={processingPhoto}
-                      className="h-11 px-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-transform active:scale-[0.98]"
-                      style={{
-                        backgroundColor: 'var(--brand-primary)',
-                        color: 'var(--brand-primary-fg)',
-                      }}
-                    >
-                      <Camera className="w-4 h-4 shrink-0" />
-                      <span>Cámara</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => galleryInputRef.current?.click()}
-                      disabled={processingPhoto}
-                      className="h-11 px-2.5 rounded-xl bg-white border border-[#D1D5DB] hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                    >
-                      <ImagePlus className="w-4 h-4 shrink-0 text-[#4B5563]" />
-                      <span>Galería</span>
-                    </button>
+              <div className="space-y-3">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-20 h-20 rounded-xl overflow-hidden border border-[#E5E7EB] shrink-0 bg-white">
+                    <ProductVisual
+                      imageUrl={imageUrl}
+                      visualPreset={visualPreset}
+                      alt={title || 'Vista previa del producto'}
+                      brandColor={store.primaryColor}
+                      className="w-full h-full"
+                    />
                   </div>
 
-                  <p className="text-[11px] text-[#6B7280] leading-snug">
-                    {processingPhoto
-                      ? 'Optimizando imagen...'
-                      : 'Sacá una foto con el celular o elegila desde tu galería.'}
-                  </p>
+                  <div className="flex-1 space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void startCamera(facingMode)}
+                        disabled={processingPhoto}
+                        className="h-11 px-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-transform active:scale-[0.98]"
+                        style={{
+                          backgroundColor: 'var(--brand-primary)',
+                          color: 'var(--brand-primary-fg)',
+                        }}
+                      >
+                        <Camera className="w-4 h-4 shrink-0" />
+                        <span>Cámara</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => galleryInputRef.current?.click()}
+                        disabled={processingPhoto}
+                        className="h-11 px-2.5 rounded-xl bg-white border border-[#D1D5DB] hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <ImagePlus className="w-4 h-4 shrink-0 text-[#4B5563]" />
+                        <span>Galería</span>
+                      </button>
+                    </div>
+
+                    <p className="text-[11px] text-[#6B7280] leading-snug">
+                      {processingPhoto
+                        ? 'Optimizando imagen...'
+                        : 'Subí hasta 3 fotos para activar el deslizamiento Quick-Swipe.'}
+                    </p>
+                  </div>
                 </div>
+
+                {images.length > 0 && (
+                  <div className="flex items-center gap-2 pt-1">
+                    {images.map((src, idx) => (
+                      <div
+                        key={`${src.slice(0, 32)}-${idx}`}
+                        className="relative w-16 h-16 rounded-xl overflow-hidden border border-[#E5E7EB] bg-white shrink-0"
+                      >
+                        <img
+                          src={src}
+                          alt={`Foto ${idx + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+                        {idx === 0 && (
+                          <span className="absolute bottom-0 inset-x-0 bg-black/60 text-white text-[9px] font-bold text-center py-0.5">
+                            Portada
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removePhotoAt(idx)}
+                          aria-label={`Quitar foto ${idx + 1}`}
+                          className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/65 text-white flex items-center justify-center cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -612,39 +761,112 @@ export function AdminProductFormSheet({
             />
           </div>
 
-          {/* Category + Unit */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">
-                Categoría
-              </label>
-              <input
-                type="text"
-                list="admin-categories-list"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                placeholder="Ej. Buzos"
-                className="w-full h-11 px-3 rounded-xl bg-white border border-[#D1D5DB] text-sm text-[#111827] focus:outline-none focus:border-[#111827]"
-              />
-              <datalist id="admin-categories-list">
-                {store.categories.map((cat) => (
-                  <option key={cat} value={cat} />
-                ))}
-              </datalist>
+          {/* Category (with live "+ Nueva categoría" creator) + Unit */}
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="text-xs font-semibold text-[#374151]">
+                    Categoría
+                  </label>
+                  {!addingCategory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingCategory(true);
+                        setNewCategoryDraft('');
+                      }}
+                      className="text-[11px] font-bold hover:underline cursor-pointer"
+                      style={{ color: 'var(--brand-primary)' }}
+                    >
+                      + Nueva
+                    </button>
+                  )}
+                </div>
+                <select
+                  value={addingCategory ? '__new__' : category}
+                  onChange={(e) => {
+                    if (e.target.value === '__new__') {
+                      setAddingCategory(true);
+                      setNewCategoryDraft('');
+                    } else {
+                      setAddingCategory(false);
+                      setCategory(e.target.value);
+                    }
+                  }}
+                  aria-label="Categoría del producto"
+                  className="w-full h-11 px-3 rounded-xl bg-white border border-[#D1D5DB] text-sm font-medium text-[#111827] focus:outline-none focus:border-[#111827]"
+                >
+                  {availableCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                  <option value="__new__">+ Nueva categoría...</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#374151] mb-1">
+                  Unidad de medida
+                </label>
+                <input
+                  type="text"
+                  value={unit}
+                  onChange={(e) => setUnit(e.target.value)}
+                  placeholder="Ej. x unidad, x lata"
+                  className="w-full h-11 px-3 rounded-xl bg-white border border-[#D1D5DB] text-sm text-[#111827] focus:outline-none focus:border-[#111827]"
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#374151] mb-1">
-                Unidad de medida
-              </label>
-              <input
-                type="text"
-                value={unit}
-                onChange={(e) => setUnit(e.target.value)}
-                placeholder="Ej. x unidad, x lata"
-                className="w-full h-11 px-3 rounded-xl bg-white border border-[#D1D5DB] text-sm text-[#111827] focus:outline-none focus:border-[#111827]"
-              />
-            </div>
+            {addingCategory && (
+              <div className="rounded-xl bg-[#F8F9FA] border border-[#D1D5DB] p-2.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-[#111827]">
+                    Crear nueva categoría en vivo
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingCategory(false);
+                      setNewCategoryDraft('');
+                    }}
+                    className="text-[11px] font-semibold text-[#6B7280] hover:text-[#111827] cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newCategoryDraft}
+                    onChange={(e) => setNewCategoryDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleConfirmInlineCategory();
+                      }
+                    }}
+                    placeholder="Ej. Camperas, Combos, Ofertas..."
+                    className="flex-1 h-9 px-3 rounded-lg bg-white border border-[#D1D5DB] text-xs font-medium text-[#111827] focus:outline-none focus:border-[#111827]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleConfirmInlineCategory}
+                    disabled={!newCategoryDraft.trim()}
+                    className="h-9 px-3 rounded-lg text-xs font-semibold cursor-pointer shrink-0 disabled:opacity-45"
+                    style={{
+                      backgroundColor: 'var(--brand-primary)',
+                      color: 'var(--brand-primary-fg)',
+                    }}
+                  >
+                    Crear
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Price Mode */}
@@ -770,89 +992,206 @@ export function AdminProductFormSheet({
             </div>
           </div>
 
-          {/* Free Variants Builder */}
-          <div className="pt-2 border-t border-[#E5E7EB] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div>
+          {/* Multi-Industry Generic Variants Constructor */}
+          <div className="pt-2 border-t border-[#E5E7EB] space-y-3">
+            <div className="rounded-2xl bg-[#F8F9FA] border border-[#E5E7EB] p-3.5 flex items-start justify-between gap-3">
+              <div className="min-w-0">
                 <div className="flex items-center gap-1">
-                  <h4 className="text-xs font-semibold text-[#111827]">
-                    Variantes libres
-                  </h4>
+                  <span className="text-xs font-bold text-[#111827] leading-snug">
+                    Este producto tiene variantes (talles, tamaños, presentaciones, etc.)
+                  </span>
                   <HelpHint
-                    title="Cómo usar variantes libres"
-                    summary="Permiten que el cliente elija talle, tamaño, color o presentación antes de agregar al pedido."
+                    title="Constructor de variantes multi-rubro"
+                    summary="Permite ofrecer opciones como Talles, Presentaciones, Envases, Colores o Vehículos con precio heredado o propio."
                     steps={[
-                      'Tocá "+ Agregar" por cada opción que quieras ofrecer (ej. Talle S, M, L o 1 Litro, 4 Litros, 20 Litros).',
-                      'Si todas las opciones salen lo mismo, dejá el campo "$ propio" vacío y usará el precio de lista base.',
-                      'Si cada presentación tiene distinto valor, completá "$ propio" y el precio se actualizará en vivo al tocar cada chip.',
+                      'Activá el interruptor y escribí la etiqueta (ej. "Talle", "Presentación" o "Envase").',
+                      'Agregá cada opción con "+ Agregar opción" (ej. S, M, L o 1 Litro, 4 Litros).',
+                      'Si dejás el precio específico vacío, la opción hereda el precio base. Si ingresás un monto, reemplaza al base y calcula el descuento automático.',
                     ]}
-                    tip="Si el producto no tiene opciones para elegir, dejá esta lista vacía para habilitar el botón rápido + de un toque en la vidriera."
                   />
                 </div>
-                <p className="text-[11px] text-[#6B7280]">
-                  Talles, tamaños, colores o presentaciones con precio opcional.
+                <p className="text-[11px] text-[#6B7280] mt-0.5 leading-snug">
+                  {hasVariants
+                    ? 'Tus clientes elegirán la opción en la ficha del producto.'
+                    : 'Sin variantes se habilita el botón + rápido de 1 toque.'}
                 </p>
               </div>
+
               <button
                 type="button"
-                onClick={handleAddVariant}
-                className="h-8 px-2.5 rounded-lg border border-[#D1D5DB] bg-white hover:bg-[#F8F9FA] text-xs font-semibold text-[#111827] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                role="switch"
+                aria-checked={hasVariants}
+                aria-label="Este producto tiene variantes"
+                onClick={handleToggleVariants}
+                className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 mt-0.5 ${
+                  hasVariants ? 'bg-[#16A34A]' : 'bg-[#D1D5DB]'
+                }`}
               >
-                <Plus className="w-3.5 h-3.5" />
-                Agregar
+                <span
+                  className={`block w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
+                    hasVariants ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
               </button>
             </div>
 
-            {variants.length > 0 && (
-              <div className="space-y-2">
-                {variants.map((variant, idx) => (
-                  <div key={variant.id} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={variant.label}
-                      onChange={(e) =>
-                        setVariants((prev) =>
-                          prev.map((v, i) =>
-                            i === idx ? { ...v, label: e.target.value } : v
-                          )
-                        )
-                      }
-                      placeholder="Ej. Talle M o 4 Litros"
-                      className="flex-1 h-10 px-3 rounded-xl bg-white border border-[#D1D5DB] text-xs text-[#111827] focus:outline-none focus:border-[#111827]"
-                    />
-                    {priceMode !== 'consult' && (
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={variant.priceStr}
-                        onChange={(e) =>
-                          setVariants((prev) =>
-                            prev.map((v, i) =>
-                              i === idx
-                                ? {
-                                    ...v,
-                                    priceStr: e.target.value.replace(/[^\d]/g, ''),
-                                  }
-                                : v
-                            )
-                          )
-                        }
-                        placeholder="$ propio"
-                        className="w-24 h-10 px-2.5 rounded-xl bg-white border border-[#D1D5DB] text-xs tabular-nums text-[#111827] focus:outline-none focus:border-[#111827]"
-                      />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVariants((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      aria-label="Eliminar variante"
-                      className="w-9 h-10 rounded-xl border border-[#E5E7EB] flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+            {hasVariants && (
+              <div className="rounded-2xl border border-[#E5E7EB] bg-white p-3.5 space-y-3.5">
+                {/* 1. Custom Variant Label */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-[#374151]">
+                    Nombre de la variante (Etiqueta libre)
+                  </label>
+                  <input
+                    type="text"
+                    value={variantGroupName}
+                    onChange={(e) => setVariantGroupName(e.target.value)}
+                    placeholder="Ej: Talle, Presentación, Envase, Color, Vehículo"
+                    className="w-full h-10 px-3 rounded-xl bg-[#F8F9FA] border border-[#D1D5DB] focus:bg-white focus:border-[#111827] text-xs font-medium text-[#111827] focus:outline-none"
+                  />
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {VARIANT_GROUP_SUGGESTIONS.map((suggestion) => {
+                      const active =
+                        variantGroupName.trim().toLowerCase() ===
+                        suggestion.toLowerCase();
+                      return (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          onClick={() => setVariantGroupName(suggestion)}
+                          className={`h-6 px-2.5 rounded-full text-[10.5px] font-semibold border transition-colors cursor-pointer ${
+                            active
+                              ? 'border-transparent'
+                              : 'bg-[#F8F9FA] border-[#E5E7EB] text-[#4B5563] hover:bg-white'
+                          }`}
+                          style={
+                            active
+                              ? {
+                                  backgroundColor: 'var(--brand-primary)',
+                                  color: 'var(--brand-primary-fg)',
+                                }
+                              : undefined
+                          }
+                        >
+                          {suggestion}
+                        </button>
+                      );
+                    })}
                   </div>
-                ))}
+                </div>
+
+                {/* 2. Dynamic Options List */}
+                <div className="space-y-2 pt-2 border-t border-[#F3F4F6]">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-[#6B7280] px-0.5">
+                    <span>Opciones disponibles</span>
+                    {priceMode !== 'consult' && (
+                      <span>Precio específico (opc.)</span>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    {variants.map((variant, idx) => {
+                      const parsedOverride = parseInt(
+                        variant.priceStr.replace(/\D/g, ''),
+                        10
+                      );
+                      const hasCustomPrice =
+                        !Number.isNaN(parsedOverride) && parsedOverride > 0;
+                      const customDiscounted = hasCustomPrice
+                        ? getDiscountedPrice(
+                            parsedOverride,
+                            store.transferDiscountPercent
+                          )
+                        : 0;
+
+                      return (
+                        <div key={variant.id} className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={variant.label}
+                              onChange={(e) => {
+                                setVariants((prev) =>
+                                  prev.map((v, i) =>
+                                    i === idx
+                                      ? { ...v, label: e.target.value }
+                                      : v
+                                  )
+                                );
+                                if (error) setError(null);
+                              }}
+                              placeholder="Ej: S, M, 1 Litro, 4 Litros, Bidón 5L"
+                              aria-label={`Nombre de opción ${idx + 1}`}
+                              className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white border border-[#D1D5DB] text-xs font-medium text-[#111827] focus:outline-none focus:border-[#111827]"
+                            />
+
+                            {priceMode !== 'consult' && (
+                              <div className="relative w-28 shrink-0">
+                                <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#6B7280]">
+                                  $
+                                </span>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={variant.priceStr}
+                                  onChange={(e) =>
+                                    setVariants((prev) =>
+                                      prev.map((v, i) =>
+                                        i === idx
+                                          ? {
+                                              ...v,
+                                              priceStr: e.target.value.replace(
+                                                /[^\d]/g,
+                                                ''
+                                              ),
+                                            }
+                                          : v
+                                      )
+                                    )
+                                  }
+                                  placeholder="Hereda base"
+                                  aria-label={`Precio opcional de opción ${idx + 1}`}
+                                  className="w-full h-10 pl-6 pr-2 rounded-xl bg-white border border-[#D1D5DB] text-xs font-semibold tabular-nums text-[#111827] placeholder:font-normal placeholder:text-[10.5px] focus:outline-none focus:border-[#111827]"
+                                />
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVariants((prev) =>
+                                  prev.filter((_, i) => i !== idx)
+                                )
+                              }
+                              aria-label="Eliminar opción"
+                              className="w-9 h-10 rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] hover:bg-[#FEF2F2] hover:border-[#FECACA] flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] cursor-pointer shrink-0 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {priceMode !== 'consult' &&
+                            hasCustomPrice &&
+                            store.transferDiscountPercent > 0 && (
+                              <p className="text-[10.5px] text-[#15803D] font-medium tabular-nums pl-1">
+                                Con -{store.transferDiscountPercent}% Efvo/Transf.:{' '}
+                                <strong>{formatARS(customDiscounted)}</strong>
+                              </p>
+                            )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAddVariant}
+                    className="w-full h-10 rounded-xl border border-dashed border-[#D1D5DB] bg-[#F8F9FA] hover:bg-white hover:border-[#111827] text-xs font-semibold text-[#111827] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Agregar opción
+                  </button>
+                </div>
               </div>
             )}
           </div>

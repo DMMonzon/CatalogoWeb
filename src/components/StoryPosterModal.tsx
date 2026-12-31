@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Share2, Sparkles, X } from 'lucide-react';
 import { Product, StoreConfig } from '../types';
 import { getBrandTokens } from '../utils/color';
@@ -36,6 +36,42 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function drawTrackedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  tracking: number,
+  maxWidth?: number
+) {
+  const chars = Array.from(text);
+  let cursorX = x;
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const w = ctx.measureText(ch).width;
+    if (maxWidth !== undefined && cursorX - x + w > maxWidth) {
+      break;
+    }
+    ctx.fillText(ch, cursorX, y);
+    cursorX += w + tracking;
+  }
+}
+
+function measureTrackedWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  tracking: number
+): number {
+  const chars = Array.from(text);
+  if (chars.length === 0) return 0;
+  let total = 0;
+  for (let i = 0; i < chars.length; i++) {
+    total += ctx.measureText(chars[i]).width;
+    if (i < chars.length - 1) total += tracking;
+  }
+  return total;
+}
+
 function wrapText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -46,26 +82,75 @@ function wrapText(
   const lines: string[] = [];
   let current = '';
 
-  for (const word of words) {
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
     const test = current ? `${current} ${word}` : word;
     if (ctx.measureText(test).width <= maxWidth) {
       current = test;
     } else {
       if (current) lines.push(current);
+      if (lines.length === maxLines - 1) {
+        // Fill remaining words into the final line and ellipsize cleanly if needed
+        let remaining = words.slice(i).join(' ');
+        while (
+          remaining.length > 3 &&
+          ctx.measureText(`${remaining}…`).width > maxWidth
+        ) {
+          remaining = remaining.slice(0, -1).trimEnd();
+        }
+        lines.push(
+          ctx.measureText(words.slice(i).join(' ')).width <= maxWidth
+            ? words.slice(i).join(' ')
+            : `${remaining}…`
+        );
+        return lines;
+      }
       current = word;
-      if (lines.length === maxLines - 1) break;
     }
   }
   if (current && lines.length < maxLines) {
     lines.push(current);
   }
-  if (lines.length === maxLines && words.length > 0) {
-    const last = lines[maxLines - 1];
-    if (ctx.measureText(last).width > maxWidth) {
-      lines[maxLines - 1] = `${last.slice(0, Math.max(4, last.length - 3))}...`;
-    }
-  }
   return lines;
+}
+
+function drawWhatsAppIcon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  color: string
+) {
+  const r = size / 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Outer WhatsApp bubble outline with bottom-left tail
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = size * 0.1;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  ctx.beginPath();
+  // Arc from bottom-left tail (~140deg) around clockwise to ~115deg
+  ctx.arc(0, 0, r * 0.88, 0.72 * Math.PI, 0.56 * Math.PI, false);
+  ctx.lineTo(-r * 0.92, r * 0.9);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Simplified crisp handset inside bubble
+  ctx.beginPath();
+  ctx.lineWidth = size * 0.11;
+  ctx.arc(r * 0.08, -r * 0.06, r * 0.42, 0.58 * Math.PI, 1.18 * Math.PI, false);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(-r * 0.25, -r * 0.24, r * 0.1, 0, Math.PI * 2);
+  ctx.arc(r * 0.22, r * 0.24, r * 0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
 }
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
@@ -78,6 +163,89 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
+/**
+ * Draws a true Canvas 2D Glassmorphism panel by clipping the rounded region,
+ * drawing the full-bleed background canvas with a 24px Gaussian blur filter,
+ * overlaying a frosted translucent tint + specular sheen, and stroking a crisp glass edge.
+ */
+function drawGlassPanel(
+  ctx: CanvasRenderingContext2D,
+  bgCanvas: HTMLCanvasElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  isDarkGlass: boolean
+) {
+  const W = bgCanvas.width;
+  const H = bgCanvas.height;
+
+  // 1. Soft elevation drop shadow behind the glass card
+  ctx.save();
+  ctx.shadowColor = isDarkGlass
+    ? 'rgba(0, 0, 0, 0.42)'
+    : 'rgba(15, 23, 42, 0.22)';
+  ctx.shadowBlur = 44;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 18;
+  drawRoundedRect(ctx, x, y, w, h, radius);
+  ctx.fillStyle = isDarkGlass
+    ? 'rgba(15, 23, 42, 0.25)'
+    : 'rgba(255, 255, 255, 0.25)';
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Clipped frosted blur of the exact underlying full-bleed image
+  ctx.save();
+  drawRoundedRect(ctx, x, y, w, h, radius);
+  ctx.clip();
+
+  // Overscan by 36px so Gaussian blur edges never darken or turn transparent
+  const overscan = 36;
+  ctx.filter = 'blur(24px)';
+  ctx.drawImage(
+    bgCanvas,
+    -overscan,
+    -overscan,
+    W + overscan * 2,
+    H + overscan * 2
+  );
+  ctx.filter = 'none';
+
+  // 3. Translucent frosted glass tint
+  ctx.fillStyle = isDarkGlass
+    ? 'rgba(15, 23, 42, 0.56)'
+    : 'rgba(255, 255, 255, 0.78)';
+  ctx.fillRect(x, y, w, h);
+
+  // 4. Subtle glass top-light specular gradient
+  const sheen = ctx.createLinearGradient(x, y, x, y + h);
+  if (isDarkGlass) {
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+    sheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.03)');
+    sheen.addColorStop(1, 'rgba(0, 0, 0, 0.10)');
+  } else {
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
+    sheen.addColorStop(0.35, 'rgba(255, 255, 255, 0.08)');
+    sheen.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+  }
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x, y, w, h);
+
+  ctx.restore();
+
+  // 5. Crisp 1.5px frosted border
+  ctx.save();
+  drawRoundedRect(ctx, x, y, w, h, radius);
+  ctx.strokeStyle = isDarkGlass
+    ? 'rgba(255, 255, 255, 0.35)'
+    : 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function StoryPosterModal({
   isOpen,
   store,
@@ -88,8 +256,9 @@ export function StoryPosterModal({
   const [selectedProductId, setSelectedProductId] = useState<string>(
     initialProductId ?? store.products[0]?.id ?? ''
   );
+  const [selectedImageIndex, setSelectedImageIndex] = useState<number>(0);
   const [tag, setTag] = useState<string>('NUEVO INGRESO');
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [glassStyle, setGlassStyle] = useState<'dark' | 'light'>('dark');
   const [rendering, setRendering] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -97,7 +266,12 @@ export function StoryPosterModal({
   useEffect(() => {
     if (!isOpen) return;
     setSelectedProductId(initialProductId ?? store.products[0]?.id ?? '');
+    setSelectedImageIndex(0);
   }, [isOpen, initialProductId, store.products]);
+
+  useEffect(() => {
+    setSelectedImageIndex(0);
+  }, [selectedProductId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -111,12 +285,32 @@ export function StoryPosterModal({
   const product: Product | undefined =
     store.products.find((p) => p.id === selectedProductId) ?? store.products[0];
 
+  const productPhotos = useMemo(() => {
+    if (!product) return [];
+    const list = [
+      ...(product.images ?? []),
+      ...(product.imageUrl ? [product.imageUrl] : []),
+    ].filter((u) => Boolean(u && u.trim().length > 0));
+    return Array.from(new Set(list));
+  }, [product]);
+
+  const activePhotoSrc =
+    productPhotos[selectedImageIndex] ?? productPhotos[0] ?? store.heroCoverUrl;
+
   useEffect(() => {
     if (!isOpen || !product) return;
     let cancelled = false;
 
     const renderPoster = async () => {
       setRendering(true);
+      if (document.fonts && document.fonts.ready) {
+        try {
+          await document.fonts.ready;
+        } catch {
+          // continue even if fonts API rejects
+        }
+      }
+
       const canvas = canvasRef.current ?? document.createElement('canvas');
       canvasRef.current = canvas;
       const W = 1080;
@@ -126,31 +320,120 @@ export function StoryPosterModal({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const brand = getBrandTokens(store.primaryColor);
-      const isDark = theme === 'dark';
+      const isDarkGlass = glassStyle === 'dark';
+      // Ensure CTA button & tag always have WCAG AA contrast against the selected glass surface
+      const brandForSurface = getBrandTokens(
+        store.primaryColor,
+        isDarkGlass ? 'dark' : 'minimal'
+      );
+      const brandRaw = getBrandTokens(store.primaryColor, 'minimal');
 
-      // Canvas Background (90/10 neutral discipline)
-      ctx.fillStyle = isDark ? '#111827' : '#F8F9FA';
-      ctx.fillRect(0, 0, W, H);
+      // -----------------------------------------------------------------------
+      // 1. FULL-BLEED BACKGROUND BUFFER (1080x1920 object-fit: cover + scrims)
+      // -----------------------------------------------------------------------
+      const bgCanvas = document.createElement('canvas');
+      bgCanvas.width = W;
+      bgCanvas.height = H;
+      const bgCtx = bgCanvas.getContext('2d');
+      if (!bgCtx) return;
 
-      // Top Subtle Brand Accent Bar
-      ctx.fillStyle = brand.primary;
-      ctx.fillRect(0, 0, W, 22);
+      const heroImg = activePhotoSrc ? await loadImage(activePhotoSrc) : null;
 
-      // Store Header (Logo + Name)
-      const headerY = 108;
+      if (heroImg) {
+        const coverScale = Math.max(W / heroImg.width, H / heroImg.height);
+        const drawW = heroImg.width * coverScale;
+        const drawH = heroImg.height * coverScale;
+        const drawX = (W - drawW) / 2;
+        const drawY = (H - drawH) / 2;
+        bgCtx.drawImage(heroImg, drawX, drawY, drawW, drawH);
+      } else {
+        // Rich full-bleed studio backdrop fallback when product has no photo
+        const fallbackGrad = bgCtx.createLinearGradient(0, 0, W, H);
+        fallbackGrad.addColorStop(0, '#0F172A');
+        fallbackGrad.addColorStop(0.5, brandRaw.rawPrimary);
+        fallbackGrad.addColorStop(1, '#090D16');
+        bgCtx.fillStyle = fallbackGrad;
+        bgCtx.fillRect(0, 0, W, H);
+
+        // Subtle architectural studio halo
+        const radial = bgCtx.createRadialGradient(
+          W * 0.5,
+          H * 0.42,
+          40,
+          W * 0.5,
+          H * 0.42,
+          620
+        );
+        radial.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+        radial.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        bgCtx.fillStyle = radial;
+        bgCtx.fillRect(0, 0, W, H);
+
+        bgCtx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        bgCtx.font = '800 320px "Plus Jakarta Sans", sans-serif';
+        bgCtx.textAlign = 'center';
+        bgCtx.textBaseline = 'middle';
+        bgCtx.fillText(store.monogram, W / 2, H * 0.43);
+      }
+
+      // Protective Top Scrim (top 25%: rgba(0,0,0,0.35) -> transparent)
+      const topScrim = bgCtx.createLinearGradient(0, 0, 0, H * 0.26);
+      topScrim.addColorStop(0, 'rgba(0, 0, 0, 0.38)');
+      topScrim.addColorStop(0.65, 'rgba(0, 0, 0, 0.14)');
+      topScrim.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      bgCtx.fillStyle = topScrim;
+      bgCtx.fillRect(0, 0, W, H * 0.26);
+
+      // Protective Bottom Scrim (bottom 45%: transparent -> rgba(0,0,0,0.65))
+      const bottomScrimStart = H * 0.55;
+      const bottomScrim = bgCtx.createLinearGradient(0, bottomScrimStart, 0, H);
+      bottomScrim.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      bottomScrim.addColorStop(0.45, 'rgba(0, 0, 0, 0.28)');
+      bottomScrim.addColorStop(1, 'rgba(0, 0, 0, 0.68)');
+      bgCtx.fillStyle = bottomScrim;
+      bgCtx.fillRect(0, bottomScrimStart, W, H - bottomScrimStart);
+
+      // Paint full-bleed background onto main canvas
+      ctx.drawImage(bgCanvas, 0, 0, W, H);
+
+      // -----------------------------------------------------------------------
+      // 2. FLOATING GLASS HEADER (Safe Zone: y >= 144px)
+      // -----------------------------------------------------------------------
+      const marginX = 64;
+      const panelW = W - marginX * 2; // 952px
+      const headerY = 148;
+      const headerH = 144;
+      const headerRadius = 36;
+
+      drawGlassPanel(
+        ctx,
+        bgCanvas,
+        marginX,
+        headerY,
+        panelW,
+        headerH,
+        headerRadius,
+        isDarkGlass
+      );
+
+      // Logo inside crisp rounded container at left
       const logoSize = 96;
-      const logoX = 88;
+      const logoX = marginX + 26;
+      const logoY = headerY + (headerH - logoSize) / 2;
       const logoImg = store.logoUrl ? await loadImage(store.logoUrl) : null;
 
+      ctx.save();
+      drawRoundedRect(ctx, logoX, logoY, logoSize, logoSize, 26);
       if (logoImg) {
-        drawRoundedRect(ctx, logoX, headerY, logoSize, logoSize, 24);
         ctx.fillStyle = '#FFFFFF';
         ctx.fill();
-        ctx.strokeStyle = isDark ? '#374151' : '#E5E7EB';
-        ctx.lineWidth = 3;
+        ctx.strokeStyle = isDarkGlass
+          ? 'rgba(255, 255, 255, 0.35)'
+          : 'rgba(15, 23, 42, 0.12)';
+        ctx.lineWidth = 2;
         ctx.stroke();
 
+        ctx.clip();
         const pad = 10;
         const scale = Math.min(
           (logoSize - pad * 2) / logoImg.width,
@@ -161,212 +444,339 @@ export function StoryPosterModal({
         ctx.drawImage(
           logoImg,
           logoX + (logoSize - dw) / 2,
-          headerY + (logoSize - dh) / 2,
+          logoY + (logoSize - dh) / 2,
           dw,
           dh
         );
       } else {
-        drawRoundedRect(ctx, logoX, headerY, logoSize, logoSize, 24);
-        ctx.fillStyle = brand.primary;
+        ctx.fillStyle = brandRaw.rawPrimary;
         ctx.fill();
-        ctx.fillStyle = brand.foreground;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = brandRaw.foreground;
         ctx.font = '800 44px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(
           store.monogram,
           logoX + logoSize / 2,
-          headerY + logoSize / 2 + 2
-        );
-      }
-
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = isDark ? '#FFFFFF' : '#111827';
-      ctx.font = '800 42px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(store.name, logoX + logoSize + 28, headerY + 46, W - 260);
-
-      ctx.fillStyle = isDark ? '#9CA3AF' : '#6B7280';
-      ctx.font = '500 28px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(
-        product.category.toUpperCase(),
-        logoX + logoSize + 28,
-        headerY + 86,
-        W - 260
-      );
-
-      // Main Card Surface
-      const cardX = 76;
-      const cardY = 256;
-      const cardW = W - 152;
-      const cardH = 1360;
-      drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 48);
-      ctx.fillStyle = isDark ? '#1F2937' : '#FFFFFF';
-      ctx.fill();
-      ctx.strokeStyle = isDark ? '#374151' : '#E5E7EB';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      // Square Product Image Area inside Card
-      const imgPad = 44;
-      const imgSize = cardW - imgPad * 2;
-      const imgX = cardX + imgPad;
-      const imgY = cardY + imgPad;
-
-      ctx.save();
-      drawRoundedRect(ctx, imgX, imgY, imgSize, imgSize, 36);
-      ctx.clip();
-
-      ctx.fillStyle = isDark ? '#111827' : '#F3F4F6';
-      ctx.fillRect(imgX, imgY, imgSize, imgSize);
-
-      const prodImg = product.imageUrl ? await loadImage(product.imageUrl) : null;
-      if (prodImg) {
-        const coverScale = Math.max(
-          imgSize / prodImg.width,
-          imgSize / prodImg.height
-        );
-        const sw = prodImg.width * coverScale;
-        const sh = prodImg.height * coverScale;
-        ctx.drawImage(
-          prodImg,
-          imgX + (imgSize - sw) / 2,
-          imgY + (imgSize - sh) / 2,
-          sw,
-          sh
-        );
-      } else {
-        // Minimal editorial fallback inside poster
-        ctx.fillStyle = brand.soft;
-        ctx.beginPath();
-        ctx.arc(imgX + imgSize / 2, imgY + imgSize / 2, 180, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = brand.primary;
-        ctx.font = '800 120px "Plus Jakarta Sans", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(
-          store.monogram,
-          imgX + imgSize / 2,
-          imgY + imgSize / 2
+          logoY + logoSize / 2 + 2
         );
       }
       ctx.restore();
 
-      // Optional Promo Tag Badge on Top-Left of Product Image
-      if (tag.trim()) {
-        ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
-        const tagLabel = tag.trim().toUpperCase();
-        const textWidth = ctx.measureText(tagLabel).width;
-        const badgeW = textWidth + 56;
-        const badgeH = 66;
-        const badgeX = imgX + 28;
-        const badgeY = imgY + 28;
+      // Store Name (Protagonist, bold 800, large & high contrast)
+      const textX = logoX + logoSize + 28;
+      const headerTextMaxW = marginX + panelW - textX - 28;
 
-        drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 18);
-        ctx.fillStyle = brand.primary;
-        ctx.fill();
-
-        ctx.fillStyle = brand.foreground;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(tagLabel, badgeX + 28, badgeY + badgeH / 2 + 1);
-      }
-
-      // Product Title
-      const textStartX = imgX;
-      let cursorY = imgY + imgSize + 72;
+      ctx.save();
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = isDark ? '#F9FAFB' : '#111827';
-      ctx.font = '700 48px "Plus Jakarta Sans", sans-serif';
 
-      const titleLines = wrapText(ctx, product.title, imgSize, 2);
-      titleLines.forEach((line) => {
-        ctx.fillText(line, textStartX, cursorY);
-        cursorY += 62;
-      });
+      // Auto-fit store name size between 46px and 38px for long names
+      let storeFontSize = 46;
+      ctx.font = `800 ${storeFontSize}px "Plus Jakarta Sans", sans-serif`;
+      while (
+        storeFontSize > 36 &&
+        ctx.measureText(store.name).width > headerTextMaxW
+      ) {
+        storeFontSize -= 2;
+        ctx.font = `800 ${storeFontSize}px "Plus Jakarta Sans", sans-serif`;
+      }
 
-      // Divider
-      cursorY += 16;
-      ctx.fillStyle = isDark ? '#374151' : '#E5E7EB';
-      ctx.fillRect(textStartX, cursorY, imgSize, 2);
-      cursorY += 68;
+      ctx.fillStyle = isDarkGlass ? '#FFFFFF' : '#0F172A';
+      ctx.fillText(store.name, textX, headerY + 72, headerTextMaxW);
 
-      // Pricing Block
+      // Category / Industry eyebrow below store name with wide letter-spacing
+      const subHeaderLabel = (
+        product.category ||
+        store.industry ||
+        'CATÁLOGO ONLINE'
+      ).toUpperCase();
+      ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = isDarkGlass
+        ? 'rgba(255, 255, 255, 0.78)'
+        : 'rgba(15, 23, 42, 0.68)';
+      drawTrackedText(
+        ctx,
+        subHeaderLabel,
+        textX,
+        headerY + 108,
+        3.6,
+        headerTextMaxW
+      );
+      ctx.restore();
+
+      // -----------------------------------------------------------------------
+      // 3. FLOATING PROMO TAG BADGE (Top-right below header, brand primary)
+      // -----------------------------------------------------------------------
+      if (tag.trim()) {
+        const tagLabel = tag.trim().toUpperCase();
+        ctx.save();
+        ctx.font = '800 27px "Plus Jakarta Sans", sans-serif';
+        const tracking = 2.6;
+        const trackedW = measureTrackedWidth(ctx, tagLabel, tracking);
+        const badgeH = 66;
+        const badgeW = trackedW + 64;
+        const badgeX = marginX + panelW - badgeW;
+        const badgeY = headerY + headerH + 28;
+
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.32)';
+        ctx.shadowBlur = 24;
+        ctx.shadowOffsetY = 10;
+
+        drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 33);
+        ctx.fillStyle = brandRaw.rawPrimary;
+        ctx.fill();
+
+        ctx.shadowColor = 'transparent';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = brandRaw.foreground;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        drawTrackedText(
+          ctx,
+          tagLabel,
+          badgeX + 32,
+          badgeY + badgeH / 2 + 1,
+          tracking
+        );
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // 4. FLOATING BOTTOM GLASSMORPHISM COMMERCIAL PANEL (Above 120px safe zone)
+      // -----------------------------------------------------------------------
+      const panelPadX = 52;
+      const panelPadTop = 48;
+      const panelPadBottom = 48;
+      const innerW = panelW - panelPadX * 2; // 848px
+
+      // Measure title lines first so the glass panel hugs content cleanly
+      ctx.font = '700 46px "Plus Jakarta Sans", sans-serif';
+      const titleLines = wrapText(ctx, product.title, innerW, 2);
+      const titleLineHeight = 58;
+      const titleBlockH = titleLines.length * titleLineHeight;
+
       const { listPrice, hasPriceRange } = getCardDisplayPrice(product);
       const cashPrice = getDiscountedPrice(
         listPrice,
         store.transferDiscountPercent
       );
       const showFrom = product.priceMode === 'from' || hasPriceRange;
+      const hasDiscount =
+        product.priceMode !== 'consult' && store.transferDiscountPercent > 0;
 
-      if (product.priceMode === 'consult') {
-        ctx.fillStyle = isDark ? '#FFFFFF' : '#111827';
-        ctx.font = '800 68px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText('A consultar', textStartX, cursorY);
-        cursorY += 54;
-        ctx.fillStyle = isDark ? '#9CA3AF' : '#6B7280';
-        ctx.font = '500 30px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(
-          'Escribinos por WhatsApp y te cotizamos en minutos',
-          textStartX,
-          cursorY
-        );
-      } else {
-        const primaryAmount =
-          store.transferDiscountPercent > 0 ? cashPrice : listPrice;
-        const priceText = `${showFrom ? 'Desde ' : ''}${formatARS(primaryAmount)}`;
+      const priceBlockH =
+        product.priceMode === 'consult' ? 132 : hasDiscount ? 168 : 140;
+      const ctaH = 114;
 
-        ctx.fillStyle = isDark ? '#FFFFFF' : '#111827';
-        ctx.font = '800 84px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(priceText, textStartX, cursorY);
+      const bottomPanelH =
+        panelPadTop +
+        titleBlockH +
+        28 + // gap to divider
+        2 + // divider
+        36 + // gap to price
+        priceBlockH +
+        36 + // gap to CTA
+        ctaH +
+        panelPadBottom;
 
-        cursorY += 54;
-        if (store.transferDiscountPercent > 0) {
-          ctx.fillStyle = isDark ? '#4ADE80' : '#15803D';
-          ctx.font = '700 30px "Plus Jakarta Sans", sans-serif';
-          ctx.fillText(
-            `${store.transferDiscountPercent}% OFF en Efectivo / Transferencia`,
-            textStartX,
-            cursorY
-          );
+      // Anchor bottom panel so footer sits cleanly around y=1768 (leaving >120px bottom safe zone)
+      const bottomPanelY = 1712 - bottomPanelH;
+      const bottomPanelRadius = 44;
 
-          cursorY += 44;
-          ctx.fillStyle = isDark ? '#9CA3AF' : '#6B7280';
-          ctx.font = '500 28px "Plus Jakarta Sans", sans-serif';
-          const listStr = `Precio de lista: ${formatARS(listPrice)}${
-            product.unit ? ` (${product.unit})` : ''
-          }`;
-          ctx.fillText(listStr, textStartX, cursorY);
-        } else if (product.unit) {
-          ctx.fillStyle = isDark ? '#9CA3AF' : '#6B7280';
-          ctx.font = '500 30px "Plus Jakarta Sans", sans-serif';
-          ctx.fillText(`Precio final ${product.unit}`, textStartX, cursorY);
-        }
-      }
-
-      // Bottom CTA Banner
-      const ctaY = 1668;
-      const ctaH = 128;
-      drawRoundedRect(ctx, cardX, ctaY, cardW, ctaH, 32);
-      ctx.fillStyle = brand.primary;
-      ctx.fill();
-
-      ctx.fillStyle = brand.foreground;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = '700 36px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(
-        'Pedilo directo por WhatsApp desde nuestro catálogo',
-        W / 2,
-        ctaY + ctaH / 2
+      drawGlassPanel(
+        ctx,
+        bgCanvas,
+        marginX,
+        bottomPanelY,
+        panelW,
+        bottomPanelH,
+        bottomPanelRadius,
+        isDarkGlass
       );
 
-      // Subtle Footer
-      ctx.fillStyle = isDark ? '#9CA3AF' : '#6B7280';
-      ctx.font = '500 26px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(store.address, W / 2, 1852);
+      const contentX = marginX + panelPadX;
+      let cursorY = bottomPanelY + panelPadTop;
+
+      // 4A. Product Title (Bold, max 2 lines)
+      ctx.save();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = '700 46px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = isDarkGlass ? '#FFFFFF' : '#0F172A';
+      for (const line of titleLines) {
+        cursorY += 44;
+        ctx.fillText(line, contentX, cursorY);
+        cursorY += titleLineHeight - 44;
+      }
+
+      // Subtle frosted hairline divider
+      cursorY += 28;
+      ctx.fillStyle = isDarkGlass
+        ? 'rgba(255, 255, 255, 0.18)'
+        : 'rgba(15, 23, 42, 0.12)';
+      ctx.fillRect(contentX, cursorY, innerW, 2);
+      cursorY += 38;
+
+      // 4B. Price Block (Maximum Hierarchy)
+      if (product.priceMode === 'consult') {
+        ctx.fillStyle = isDarkGlass ? '#FFFFFF' : '#0F172A';
+        ctx.font = '800 72px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText('A consultar', contentX, cursorY + 68);
+
+        ctx.fillStyle = isDarkGlass
+          ? 'rgba(255, 255, 255, 0.78)'
+          : 'rgba(15, 23, 42, 0.68)';
+        ctx.font = '600 30px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(
+          'Te cotizamos al instante por WhatsApp',
+          contentX,
+          cursorY + 118
+        );
+      } else {
+        const primaryAmount = hasDiscount ? cashPrice : listPrice;
+        const mainPriceStr = `${showFrom ? 'Desde ' : ''}${formatARS(primaryAmount)}`;
+
+        // Giant tabular-feel primary price
+        let priceFontSize = 94;
+        ctx.font = `800 ${priceFontSize}px "Plus Jakarta Sans", sans-serif`;
+        while (
+          priceFontSize > 66 &&
+          ctx.measureText(mainPriceStr).width > innerW
+        ) {
+          priceFontSize -= 4;
+          ctx.font = `800 ${priceFontSize}px "Plus Jakarta Sans", sans-serif`;
+        }
+        ctx.fillStyle = isDarkGlass ? '#FFFFFF' : '#0F172A';
+        ctx.fillText(mainPriceStr, contentX, cursorY + 82);
+
+        const metaRowY = cursorY + 114;
+
+        if (hasDiscount) {
+          // Crisp green discount pill: "15% OFF Efvo/Transf."
+          const pillText = `${store.transferDiscountPercent}% OFF Efvo/Transf.`;
+          ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
+          const pillTextW = ctx.measureText(pillText).width;
+          const pillH = 48;
+          const pillW = pillTextW + 38;
+
+          drawRoundedRect(ctx, contentX, metaRowY, pillW, pillH, 24);
+          ctx.fillStyle = isDarkGlass
+            ? 'rgba(34, 197, 94, 0.24)'
+            : '#DCFCE7';
+          ctx.fill();
+          ctx.strokeStyle = isDarkGlass
+            ? 'rgba(74, 222, 128, 0.55)'
+            : '#86EFAC';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = isDarkGlass ? '#86EFAC' : '#15803D';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(pillText, contentX + 19, metaRowY + pillH / 2 + 1);
+
+          // Secondary list price (strikethrough) + unit right next to pill
+          const secondaryX = contentX + pillW + 22;
+          const secondaryMidY = metaRowY + pillH / 2 + 1;
+          const listStr = formatARS(listPrice);
+          ctx.font = '600 28px "Plus Jakarta Sans", sans-serif';
+          ctx.fillStyle = isDarkGlass
+            ? 'rgba(255, 255, 255, 0.68)'
+            : 'rgba(15, 23, 42, 0.58)';
+
+          const listW = ctx.measureText(listStr).width;
+          ctx.fillText(listStr, secondaryX, secondaryMidY);
+
+          // Crisp strikethrough over list price
+          ctx.strokeStyle = isDarkGlass
+            ? 'rgba(255, 255, 255, 0.58)'
+            : 'rgba(15, 23, 42, 0.48)';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(secondaryX - 2, secondaryMidY);
+          ctx.lineTo(secondaryX + listW + 2, secondaryMidY);
+          ctx.stroke();
+
+          if (product.unit) {
+            ctx.font = '500 27px "Plus Jakarta Sans", sans-serif';
+            ctx.fillStyle = isDarkGlass
+              ? 'rgba(255, 255, 255, 0.72)'
+              : 'rgba(15, 23, 42, 0.62)';
+            ctx.fillText(
+              `· ${product.unit}`,
+              secondaryX + listW + 14,
+              secondaryMidY
+            );
+          }
+        } else if (product.unit) {
+          ctx.font = '600 30px "Plus Jakarta Sans", sans-serif';
+          ctx.fillStyle = isDarkGlass
+            ? 'rgba(255, 255, 255, 0.78)'
+            : 'rgba(15, 23, 42, 0.66)';
+          ctx.textBaseline = 'alphabetic';
+          ctx.fillText(`Precio final · ${product.unit}`, contentX, metaRowY + 26);
+        }
+      }
+      ctx.restore();
+
+      // 4C. Primary CTA Button ("Pedilo por WhatsApp" + WhatsApp icon)
+      const ctaY = bottomPanelY + bottomPanelH - panelPadBottom - ctaH;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
+      ctx.shadowBlur = 22;
+      ctx.shadowOffsetY = 8;
+
+      drawRoundedRect(ctx, contentX, ctaY, innerW, ctaH, 28);
+      ctx.fillStyle = brandForSurface.primary;
+      ctx.fill();
+      ctx.restore();
+
+      // Optical centered group: [WhatsApp Icon] + gap + "Pedilo por WhatsApp"
+      const ctaLabel = 'Pedilo por WhatsApp';
+      ctx.save();
+      ctx.font = '800 38px "Plus Jakarta Sans", sans-serif';
+      const labelW = ctx.measureText(ctaLabel).width;
+      const iconSize = 42;
+      const iconGap = 20;
+      const groupW = iconSize + iconGap + labelW;
+      const groupStartX = contentX + (innerW - groupW) / 2;
+      const ctaMidY = ctaY + ctaH / 2;
+
+      drawWhatsAppIcon(
+        ctx,
+        groupStartX + iconSize / 2,
+        ctaMidY,
+        iconSize,
+        brandForSurface.foreground
+      );
+
+      ctx.fillStyle = brandForSurface.foreground;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(ctaLabel, groupStartX + iconSize + iconGap, ctaMidY + 2);
+      ctx.restore();
+
+      // -----------------------------------------------------------------------
+      // 5. SUBTLE FOOTER BELOW GLASS PANEL (Above 120px bottom safe zone)
+      // -----------------------------------------------------------------------
+      const footerLine =
+        store.address?.trim() || `${window.location.host}`;
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '600 26px "Plus Jakarta Sans", sans-serif';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.fillText(footerLine, W / 2, 1768, panelW);
+      ctx.restore();
 
       if (!cancelled) {
         setPreviewUrl(canvas.toDataURL('image/png'));
@@ -378,7 +788,7 @@ export function StoryPosterModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, product, store, tag, theme]);
+  }, [isOpen, product, store, tag, glassStyle, activePhotoSrc]);
 
   if (!isOpen || !product) return null;
 
@@ -433,7 +843,7 @@ export function StoryPosterModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl max-h-[93vh] flex flex-col overflow-hidden shadow-2xl animate-sheet-up"
+        className="w-full max-w-md bg-white text-[#111827] rounded-t-3xl sm:rounded-3xl max-h-[93vh] flex flex-col overflow-hidden shadow-2xl animate-sheet-up"
       >
         <div className="pt-2.5 pb-1 flex justify-center shrink-0 sm:hidden">
           <div className="w-10 h-1 rounded-full bg-[#D1D5DB]" />
@@ -452,10 +862,10 @@ export function StoryPosterModal({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm font-bold text-[#111827] truncate">
-                Placa para Estado / Historia
+                Placa Editorial 9:16
               </h3>
               <p className="text-[11px] text-[#6B7280]">
-                Formato vertical 9:16 (1080×1920) · Plan Pro
+                Full-Bleed + Glassmorphism (1080×1920) · Plan Pro
               </p>
             </div>
           </div>
@@ -489,34 +899,63 @@ export function StoryPosterModal({
             </select>
           </div>
 
-          {/* Tag + Theme Controls */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
+          {/* Optional Multi-Photo Selector when product has 2+ photos */}
+          {productPhotos.length > 1 && (
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#374151]">
-                Etiqueta destacada
+                Foto de fondo
+              </span>
+              <div className="flex items-center gap-1.5">
+                {productPhotos.map((src, idx) => (
+                  <button
+                    key={`${src}-${idx}`}
+                    type="button"
+                    onClick={() => setSelectedImageIndex(idx)}
+                    className={`w-10 h-10 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
+                      selectedImageIndex === idx
+                        ? 'border-[#111827] scale-105'
+                        : 'border-[#E5E7EB] opacity-70 hover:opacity-100'
+                    }`}
+                  >
+                    <img
+                      src={src}
+                      alt={`Opción ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Tag + Glass Style Controls */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#374151]">
+                Etiqueta flotante
               </span>
               <div className="inline-flex p-0.5 rounded-lg bg-[#F3F4F6] text-[11px] font-semibold">
                 <button
                   type="button"
-                  onClick={() => setTheme('light')}
-                  className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                    theme === 'light'
+                  onClick={() => setGlassStyle('dark')}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                    glassStyle === 'dark'
                       ? 'bg-white text-[#111827] shadow-xs'
                       : 'text-[#6B7280]'
                   }`}
                 >
-                  Claro
+                  Vidrio oscuro
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTheme('dark')}
-                  className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                    theme === 'dark'
+                  onClick={() => setGlassStyle('light')}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                    glassStyle === 'light'
                       ? 'bg-white text-[#111827] shadow-xs'
                       : 'text-[#6B7280]'
                   }`}
                 >
-                  Oscuro
+                  Vidrio claro
                 </button>
               </div>
             </div>
@@ -550,9 +989,9 @@ export function StoryPosterModal({
             </div>
           </div>
 
-          {/* Live 9:16 Preview */}
+          {/* Live 9:16 Full-Bleed Preview */}
           <div className="flex justify-center">
-            <div className="w-[220px] aspect-[9/16] rounded-2xl overflow-hidden border border-[#E5E7EB] bg-[#F3F4F6] shadow-md relative">
+            <div className="w-[236px] aspect-[9/16] rounded-3xl overflow-hidden border border-[#E5E7EB] bg-[#0F1115] shadow-xl relative">
               {previewUrl ? (
                 <img
                   src={previewUrl}
@@ -560,12 +999,12 @@ export function StoryPosterModal({
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-xs text-[#6B7280]">
+                <div className="w-full h-full flex items-center justify-center text-xs text-white/70">
                   Generando placa...
                 </div>
               )}
               {rendering && (
-                <div className="absolute inset-0 bg-white/50 flex items-center justify-center text-[11px] font-semibold text-[#111827]">
+                <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px] flex items-center justify-center text-[11px] font-semibold text-white">
                   Actualizando...
                 </div>
               )}

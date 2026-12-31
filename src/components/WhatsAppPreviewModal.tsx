@@ -69,7 +69,7 @@ export function WhatsAppPreviewModal({
       aria-label={preview.title}
     >
       <div
-        className="w-full max-w-sm bg-white rounded-3xl border border-[#E5E7EB] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+        className="w-full max-w-sm bg-white text-[#111827] rounded-3xl border border-[#E5E7EB] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

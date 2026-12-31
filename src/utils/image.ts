@@ -33,6 +33,44 @@ export async function compressFileToDataUrl(
   }
 }
 
+/**
+ * Compresses a store Hero cover photo (16:9 friendly) into a crisp JPEG data URL
+ * capped at 1280px wide so it persists reliably in localStorage and renders sharp.
+ */
+export async function compressHeroCoverToDataUrl(
+  file: File,
+  maxWidth = 1280,
+  quality = 0.82
+): Promise<string> {
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('La imagen supera los 10 MB. Probá con una foto más liviana.');
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error('No se pudo leer la foto de portada.'));
+      element.src = objectUrl;
+    });
+
+    const scale = Math.min(1, maxWidth / Math.max(img.width, 1));
+    const targetW = Math.max(1, Math.round(img.width * scale));
+    const targetH = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('No se pudo procesar la foto de portada.');
+
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    return canvas.toDataURL('image/jpeg', quality);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function captureVideoFrameToDataUrl(
   video: HTMLVideoElement,
   targetSize = 760,

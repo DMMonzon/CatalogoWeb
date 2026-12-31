@@ -13,7 +13,8 @@ import {
   getDiscountedPrice,
   getVariantListPrice,
 } from '../utils/format';
-import { ProductVisual } from './ProductVisual';
+import { AnimatedPrice } from './AnimatedPrice';
+import { QuickSwipeGallery } from './QuickSwipeGallery';
 
 interface ProductDetailSheetProps {
   product: Product | null;
@@ -64,6 +65,8 @@ export function ProductDetailSheet({
 
   if (!product) return null;
 
+  const isDark = store.atmosphere === 'dark';
+  const restockAlertEnabled = store.restockAlertEnabled !== false;
   const selectedVariant = product.variants.find(
     (v) => v.id === selectedVariantId
   );
@@ -100,34 +103,45 @@ export function ProductDetailSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px] animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[2px] animate-fade-in"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={product.title}
     >
       <div
-        className="w-full max-w-md bg-white rounded-t-3xl max-h-[91vh] flex flex-col overflow-hidden shadow-2xl animate-sheet-up"
+        className="w-full max-w-md rounded-t-3xl max-h-[91vh] flex flex-col overflow-hidden shadow-2xl animate-sheet-up border-t"
+        style={{
+          backgroundColor: 'var(--app-surface)',
+          borderColor: 'var(--app-border)',
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drag Handle */}
         <div className="pt-2.5 pb-1.5 flex justify-center shrink-0">
-          <div className="w-10 h-1 rounded-full bg-[#D1D5DB]" />
+          <div
+            className="w-10 h-1 rounded-full"
+            style={{ backgroundColor: 'var(--app-border-strong)' }}
+          />
         </div>
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto">
-          {/* Large Product Image + Floating Actions */}
-          <div className="relative mx-4 rounded-2xl overflow-hidden aspect-square max-h-[290px] w-[calc(100%-2rem)] bg-[#F3F4F6]">
-            <ProductVisual
+          {/* Large Product Quick-Swipe Image + Floating Actions */}
+          <div
+            className="relative mx-4 rounded-2xl overflow-hidden aspect-square max-h-[296px] w-[calc(100%-2rem)]"
+            style={{ backgroundColor: 'var(--app-surface-subtle)' }}
+          >
+            <QuickSwipeGallery
               imageUrl={product.imageUrl}
+              images={product.images}
               visualPreset={product.visualPreset}
               alt={product.title}
               brandColor={store.primaryColor}
               className="w-full h-full"
             />
 
-            <div className="absolute top-3 right-3 flex items-center gap-2">
+            <div className="absolute top-3 right-3 z-10 flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleShare}
@@ -154,14 +168,27 @@ export function ProductDetailSheet({
           <div className="px-5 pt-4 pb-6 space-y-4">
             {/* Category & Status */}
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[#6B7280]">
+              <span
+                className="text-xs font-medium"
+                style={{ color: 'var(--app-ink-muted)' }}
+              >
                 {product.category}
                 {product.unit ? ` · ${product.unit}` : ''}
               </span>
               <div className="flex items-center gap-1.5">
                 {!product.inStock && (
-                  <span className="rounded-md bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D] px-2 py-0.5 text-[11px] font-semibold">
-                    Próximo ingreso
+                  <span
+                    className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                      restockAlertEnabled
+                        ? isDark
+                          ? 'bg-[#14532D]/40 border-[#22C55E]/35 text-[#4ADE80]'
+                          : 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                        : isDark
+                          ? 'bg-white/5 border-white/15 text-white/70'
+                          : 'bg-[#F3F4F6] border-[#E5E7EB] text-[#4B5563]'
+                    }`}
+                  >
+                    {restockAlertEnabled ? 'Próximo ingreso' : 'Sin stock'}
                   </span>
                 )}
                 {product.inStock && product.badge && (
@@ -180,22 +207,40 @@ export function ProductDetailSheet({
 
             {/* Title & Description */}
             <div>
-              <h2 className="text-lg font-bold text-[#111827] leading-snug">
+              <h2
+                className="text-lg font-bold leading-snug"
+                style={{ color: 'var(--app-ink)' }}
+              >
                 {product.title}
               </h2>
-              <p className="mt-1.5 text-[13.5px] text-[#6B7280] leading-relaxed">
+              <p
+                className="mt-1.5 text-[13.5px] leading-relaxed"
+                style={{ color: 'var(--app-ink-muted)' }}
+              >
                 {product.description}
               </p>
             </div>
 
-            {/* Live Pricing Card */}
-            <div className="rounded-2xl bg-[#F8F9FA] border border-[#E5E7EB] p-3.5">
+            {/* Live Pricing Card with Odometer AnimatedPrice */}
+            <div
+              className="rounded-2xl border p-3.5"
+              style={{
+                backgroundColor: 'var(--app-canvas)',
+                borderColor: 'var(--app-border)',
+              }}
+            >
               {product.priceMode === 'consult' ? (
                 <div>
-                  <div className="text-lg font-bold text-[#111827]">
+                  <div
+                    className="text-lg font-bold"
+                    style={{ color: 'var(--app-ink)' }}
+                  >
                     Precio a consultar
                   </div>
-                  <p className="text-xs text-[#6B7280] mt-0.5">
+                  <p
+                    className="text-xs mt-0.5"
+                    style={{ color: 'var(--app-ink-muted)' }}
+                  >
                     Te pasamos presupuesto exacto por WhatsApp en minutos.
                   </p>
                 </div>
@@ -204,20 +249,32 @@ export function ProductDetailSheet({
                   <div>
                     <div className="flex items-baseline gap-1.5">
                       {product.priceMode === 'from' && (
-                        <span className="text-xs font-semibold text-[#6B7280]">
+                        <span
+                          className="text-xs font-semibold"
+                          style={{ color: 'var(--app-ink-muted)' }}
+                        >
                           Desde
                         </span>
                       )}
-                      <span className="text-2xl font-extrabold text-[#111827] tabular-nums tracking-tight">
-                        {formatARS(displayUnitPrice)}
-                      </span>
+                      <AnimatedPrice
+                        value={displayUnitPrice}
+                        className="text-2xl font-extrabold tracking-tight"
+                      />
                     </div>
                     {store.transferDiscountPercent > 0 ? (
-                      <p className="text-xs font-medium text-[#15803D] mt-0.5">
-                        Efectivo o transferencia ({store.transferDiscountPercent}% OFF)
+                      <p
+                        className={`text-xs font-medium mt-0.5 ${
+                          isDark ? 'text-[#4ADE80]' : 'text-[#15803D]'
+                        }`}
+                      >
+                        Efectivo o transferencia (
+                        {store.transferDiscountPercent}% OFF)
                       </p>
                     ) : (
-                      <p className="text-xs text-[#6B7280] mt-0.5">
+                      <p
+                        className="text-xs mt-0.5"
+                        style={{ color: 'var(--app-ink-muted)' }}
+                      >
                         Precio final {product.unit ?? ''}
                       </p>
                     )}
@@ -225,12 +282,16 @@ export function ProductDetailSheet({
 
                   {store.transferDiscountPercent > 0 && (
                     <div className="text-right shrink-0">
-                      <span className="block text-[11px] text-[#6B7280]">
+                      <span
+                        className="block text-[11px]"
+                        style={{ color: 'var(--app-ink-muted)' }}
+                      >
                         Lista / Tarjeta
                       </span>
-                      <span className="text-sm font-semibold text-[#6B7280] line-through tabular-nums">
-                        {formatARS(effectiveListPrice)}
-                      </span>
+                      <AnimatedPrice
+                        value={effectiveListPrice}
+                        className="text-sm font-semibold line-through opacity-75"
+                      />
                     </div>
                   )}
                 </div>
@@ -241,11 +302,19 @@ export function ProductDetailSheet({
             {product.variants.length > 0 && (
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-[#111827]">
-                    Elegí una opción
+                  <span
+                    className="text-xs font-semibold"
+                    style={{ color: 'var(--app-ink)' }}
+                  >
+                    {product.variantGroupName
+                      ? `Elegí ${product.variantGroupName}:`
+                      : 'Elegí una opción:'}
                   </span>
                   {selectedVariant && (
-                    <span className="text-xs text-[#6B7280]">
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: 'var(--app-ink-muted)' }}
+                    >
                       {selectedVariant.label}
                     </span>
                   )}
@@ -264,27 +333,29 @@ export function ProductDetailSheet({
                         key={variant.id}
                         type="button"
                         onClick={() => setSelectedVariantId(variant.id)}
-                        className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
-                          isSelected
-                            ? 'border-transparent'
-                            : 'bg-white border-[#E5E7EB] text-[#374151] hover:border-[#D1D5DB]'
-                        }`}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2"
                         style={
                           isSelected
                             ? {
                                 backgroundColor: 'var(--brand-primary)',
                                 color: 'var(--brand-primary-fg)',
+                                borderColor: 'transparent',
                               }
-                            : undefined
+                            : {
+                                backgroundColor: 'var(--app-surface)',
+                                borderColor: 'var(--app-border)',
+                                color: 'var(--app-ink-secondary)',
+                              }
                         }
                       >
                         <span>{variant.label}</span>
                         {hasDistinctVariantPrices &&
                           product.priceMode !== 'consult' && (
                             <span
-                              className={`tabular-nums text-[11px] ${
-                                isSelected ? 'opacity-85' : 'text-[#6B7280]'
-                              }`}
+                              className="tabular-nums text-[11px]"
+                              style={{
+                                opacity: isSelected ? 0.85 : 0.7,
+                              }}
                             >
                               {formatARS(
                                 store.transferDiscountPercent > 0
@@ -303,25 +374,52 @@ export function ProductDetailSheet({
         </div>
 
         {/* Sticky Thumb-Zone Footer */}
-        <div className="shrink-0 border-t border-[#E5E7EB] bg-white px-4 py-3.5">
+        <div
+          className="shrink-0 border-t px-4 py-3.5"
+          style={{
+            backgroundColor: 'var(--app-surface)',
+            borderColor: 'var(--app-border)',
+          }}
+        >
           {!product.inStock ? (
-            <div className="space-y-2">
-              <p className="text-[11.5px] text-center text-[#6B7280]">
-                ¿Te interesa este artículo? Te escribimos apenas vuelva a ingresar.
-              </p>
-              <button
-                type="button"
-                onClick={() => onConsultWhatsApp(product, selectedVariant, 'restock')}
-                className="w-full h-12 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            restockAlertEnabled ? (
+              <div className="space-y-2">
+                <p
+                  className="text-[11.5px] text-center"
+                  style={{ color: 'var(--app-ink-muted)' }}
+                >
+                  ¿Te interesa este artículo? Te escribimos apenas vuelva a
+                  ingresar.
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onConsultWhatsApp(product, selectedVariant, 'restock')
+                  }
+                  className="w-full h-12 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>Avisame por WhatsApp cuando ingrese</span>
+                </button>
+              </div>
+            ) : (
+              <div
+                className="w-full h-12 px-4 rounded-xl border text-xs font-semibold flex items-center justify-center"
+                style={{
+                  backgroundColor: 'var(--app-surface-subtle)',
+                  borderColor: 'var(--app-border)',
+                  color: 'var(--app-ink-muted)',
+                }}
               >
-                <MessageCircle className="w-4 h-4 shrink-0" />
-                <span>Avisame por WhatsApp cuando ingrese</span>
-              </button>
-            </div>
+                Producto temporalmente sin stock
+              </div>
+            )
           ) : product.priceMode === 'consult' ? (
             <button
               type="button"
-              onClick={() => onConsultWhatsApp(product, selectedVariant, 'consult')}
+              onClick={() =>
+                onConsultWhatsApp(product, selectedVariant, 'consult')
+              }
               className="w-full h-12 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <MessageCircle className="w-4 h-4" />
@@ -330,23 +428,34 @@ export function ProductDetailSheet({
           ) : (
             <div className="flex items-center gap-3">
               {/* Quantity Stepper */}
-              <div className="h-12 rounded-xl border border-[#E5E7EB] bg-[#F8F9FA] flex items-center px-1 shrink-0">
+              <div
+                className="h-12 rounded-xl border flex items-center px-1 shrink-0"
+                style={{
+                  backgroundColor: 'var(--app-canvas)',
+                  borderColor: 'var(--app-border)',
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                   aria-label="Restar cantidad"
-                  className="w-10 h-10 rounded-lg flex items-center justify-center text-[#374151] hover:bg-white cursor-pointer"
+                  className="w-10 h-10 rounded-lg flex items-center justify-center cursor-pointer"
+                  style={{ color: 'var(--app-ink)' }}
                 >
                   <Minus className="w-4 h-4" />
                 </button>
-                <span className="w-8 text-center text-sm font-bold text-[#111827] tabular-nums">
+                <span
+                  className="w-8 text-center text-sm font-bold tabular-nums"
+                  style={{ color: 'var(--app-ink)' }}
+                >
                   {quantity}
                 </span>
                 <button
                   type="button"
                   onClick={() => setQuantity((q) => q + 1)}
                   aria-label="Sumar cantidad"
-                  className="w-10 h-10 rounded-lg flex items-center justify-center text-[#374151] hover:bg-white cursor-pointer"
+                  className="w-10 h-10 rounded-lg flex items-center justify-center cursor-pointer"
+                  style={{ color: 'var(--app-ink)' }}
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -367,9 +476,10 @@ export function ProductDetailSheet({
               >
                 <span>Agregar al pedido</span>
                 <span className="opacity-70">·</span>
-                <span className="tabular-nums font-bold">
-                  {formatARS(displayUnitPrice * quantity)}
-                </span>
+                <AnimatedPrice
+                  value={displayUnitPrice * quantity}
+                  className="font-bold"
+                />
               </button>
             </div>
           )}

@@ -1,5 +1,5 @@
 import { CartItem, CheckoutForm, Product, ProductVariant, StoreConfig, WhatsAppPreviewData } from '../types';
-import { formatARS, getDiscountedPrice } from './format';
+import { formatARS, formatVariantDisplay, getDiscountedPrice } from './format';
 
 function sanitizePhone(raw: string): string {
   const digits = raw.replace(/\D/g, '');
@@ -35,7 +35,11 @@ export function buildWhatsAppOrderPreview(
       ? getDiscountedPrice(item.unitListPrice, discountPct)
       : item.unitListPrice;
     const lineTotal = unitEffective * item.quantity;
-    const variantStr = item.variantLabel ? ` (${item.variantLabel})` : '';
+    const variantDisplay = formatVariantDisplay(
+      item.variantGroupName,
+      item.variantLabel
+    );
+    const variantStr = variantDisplay ? ` (${variantDisplay})` : '';
     const prefix = item.priceMode === 'from' ? 'desde ' : '';
     lines.push(`• ${item.quantity}x ${item.title}${variantStr} — ${prefix}${formatARS(lineTotal)}`);
   });
@@ -95,7 +99,10 @@ export function buildProductInquiryPreview(
   variant?: ProductVariant,
   type: 'consult' | 'restock' = 'consult'
 ): WhatsAppPreviewData {
-  const variantText = variant ? ` (${variant.label})` : '';
+  const variantDisplay = variant
+    ? formatVariantDisplay(product.variantGroupName, variant.label)
+    : '';
+  const variantText = variantDisplay ? ` (${variantDisplay})` : '';
   const lines =
     type === 'restock'
       ? [

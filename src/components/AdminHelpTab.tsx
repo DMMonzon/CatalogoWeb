@@ -18,7 +18,6 @@ interface AdminHelpTabProps {
   onGoToProducts: () => void;
   onOpenNewProduct: () => void;
   onGoToBusiness: () => void;
-  onGoToPro: () => void;
   onOpenSupport: () => void;
 }
 
@@ -31,7 +30,7 @@ interface HelpTopic {
   steps: string[];
   tip?: string;
   actionLabel?: string;
-  actionType?: 'products' | 'new-product' | 'business' | 'pro';
+  actionType?: 'products' | 'new-product' | 'business';
 }
 
 const HELP_TOPICS: HelpTopic[] = [
@@ -140,18 +139,17 @@ const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'pro-tools',
-    title: 'Herramientas Plan Pro: Placas 9:16, Ajuste %, QR y PDF',
-    subtitle: 'Creá placas para estados, actualizá precios en bloque, imprimí tu QR y bajá tu PDF.',
+    title: 'Herramientas Plan Premium: Placas 9:16, Ajuste %, PDF y Reporte',
+    subtitle: 'Todas las herramientas avanzadas están integradas en Productos y Mi Negocio.',
     icon: Crown,
     keywords: ['pro', 'premium', 'placa', 'historia', 'estado', 'qr', 'vidriera', 'pdf', 'masivo', 'porcentaje', 'redondeo', 'visitas'],
     steps: [
-      'Placa 9:16: tocá "Placa" en cualquier producto o entrá en la pestaña Pro para generar al instante una imagen vertical lista para WhatsApp Status o Instagram Stories.',
-      'Ajuste masivo: elegí una categoría (o todo el catálogo), aplicá un % y redondeá automáticamente a múltiplos de $ 100, $ 500 o $ 1.000.',
-      'Kit Vidriera 24/7: generá e imprimí tu cartel con código QR para pegar en la vidriera del local.',
-      'Lista PDF y métricas: descargá la lista de precios en PDF en 1 clic y revisá el contador mensual de visitas y pedidos.',
+      'En Productos encontrás "Ajuste masivo %", "Lista PDF" en la barra superior y "Placa 9:16" en cada fila de producto.',
+      'En Mi Negocio encontrás el switch de "Avisame cuando vuelva (Sin stock)", el "Reporte mensual de visitas y pedidos" y el "Kit Vidriera 24/7 (QR)".',
+      'Podés usar el switch "Simular: Plan Base | Plan Premium" en la cabecera para probar cómo se muestran bloqueadas con candado PRO o activas.',
     ],
-    actionLabel: 'Abrir herramientas Pro',
-    actionType: 'pro',
+    actionLabel: 'Ir a Productos',
+    actionType: 'products',
   },
 ];
 
@@ -159,7 +157,6 @@ export function AdminHelpTab({
   onGoToProducts,
   onOpenNewProduct,
   onGoToBusiness,
-  onGoToPro,
   onOpenSupport,
 }: AdminHelpTabProps) {
   const [query, setQuery] = useState('');
@@ -178,12 +175,11 @@ export function AdminHelpTab({
   }, [query]);
 
   const triggerAction = (
-    type?: 'products' | 'new-product' | 'business' | 'pro'
+    type?: 'products' | 'new-product' | 'business'
   ) => {
     if (type === 'products') onGoToProducts();
     else if (type === 'new-product') onOpenNewProduct();
     else if (type === 'business') onGoToBusiness();
-    else if (type === 'pro') onGoToPro();
   };
 
   return (

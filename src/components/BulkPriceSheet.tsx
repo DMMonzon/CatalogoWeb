@@ -94,7 +94,7 @@ export function BulkPriceSheet({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-sheet-up"
+        className="w-full max-w-md bg-white text-[#111827] rounded-t-3xl sm:rounded-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-sheet-up"
       >
         <div className="pt-2.5 pb-1 flex justify-center shrink-0 sm:hidden">
           <div className="w-10 h-1 rounded-full bg-[#D1D5DB]" />
